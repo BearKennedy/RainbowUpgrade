@@ -1,4 +1,6 @@
-# RainbowUpgrade
+![Upgrade Aura: tiered upgrade glows](media/banner.png)
+
+# RainbowUpgrade (Upgrade Aura)
 
 A World of Warcraft add-on, built for **WoW: Forever** (and Classic/Retail clients), that makes gear upgrades glow so you never miss one.
 
