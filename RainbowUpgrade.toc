@@ -1,0 +1,25 @@
+## Interface: 16001, 110005, 11505, 40401
+## Title: RainbowUpgrade
+## Notes: Highlights gear upgrades with a rainbow glow in bags, quest rewards, vendors and the Auction House.
+## Author: RainbowUpgrade
+## Version: 1.0.0
+## SavedVariables: RainbowUpgradeDB
+## OptionalDeps: Baganator
+## IconTexture: Interface\Icons\INV_Misc_Gem_Variety_01
+## AddonCompartmentFunc: RainbowUpgrade_OnCompartmentClick
+## AddonCompartmentFuncOnEnter: RainbowUpgrade_OnCompartmentEnter
+## AddonCompartmentFuncOnLeave: RainbowUpgrade_OnCompartmentLeave
+# Comma-separated Interface lists need client 10.1+/1.14.4+/3.4.2+.
+# On an older client, replace the line above with the single value for your build
+# (run /dump select(4, GetBuildInfo()) in game to find it).
+
+Glow.lua
+Core.lua
+Scoring.lua
+Bags.lua
+Quests.lua
+AuctionHouse.lua
+Merchant.lua
+Loot.lua
+Baganator.lua
+Options.lua
