@@ -39,7 +39,7 @@ Every area can be switched on or off individually.
 4. Restart the game, or type `/reload`.
 
 ```powershell
-git clone https://github.com/<your-username>/RainbowUpgrade.git "D:\World of Warcraft\_forever_\Interface\AddOns\RainbowUpgrade"
+git clone https://github.com/BearKennedy/RainbowUpgrade.git "D:\World of Warcraft\_forever_\Interface\AddOns\RainbowUpgrade"
 ```
 
 If the AddOns list says **Incompatible** or **Out of date**, run `/dump select(4, GetBuildInfo())` in game and add that number to the `## Interface:` line in `RainbowUpgrade.toc`.
