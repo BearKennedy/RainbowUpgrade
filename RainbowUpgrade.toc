@@ -15,6 +15,7 @@
 
 Glow.lua
 Core.lua
+Weights.lua
 Scoring.lua
 Bags.lua
 Quests.lua

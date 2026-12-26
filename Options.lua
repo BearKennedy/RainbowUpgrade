@@ -188,10 +188,10 @@ local function Build()
     local R = 320
     Label("Top tier style", "GameFontNormal", R, -64)
     local styleBtn = Button("TopStyle", "", 180, R, -82, nil)
-    local function StyleText(v) return v == "rainbow" and "Rainbow" or "Class colour" end
+    local function StyleText(v) return v == "class" and "Class colour" or "Divine" end
     styleBtn:SetScript("OnClick", function(self)
         local db = DB(); if not db then return end
-        db.glow.topStyle = (db.glow.topStyle == "rainbow") and "class" or "rainbow"
+        db.glow.topStyle = (db.glow.topStyle == "class") and "divine" or "class"
         self:SetText(StyleText(db.glow.topStyle))
         GlowChanged()
     end)
@@ -202,8 +202,34 @@ local function Build()
     Slider("Animation speed", R, -186, 0.25, 3, 0.25, "speed", "%.2f")
     Slider("Bloom size", R, -236, 0, 16, 1, "size", "%d")
 
+    CheckBox("Sound when an upgrade drops", R, -284,
+        function(db) return db.sound ~= false end, function(db, v) db.sound = v end, function() end)
+    for i, p in ipairs(PREVIEW) do
+        local y = -290 - i * 26
+        Label(p.label, "GameFontHighlight", R + 10, y - 5)
+        local pick = Button("Sound" .. i, "", 150, R + 60, y, function(self, mouse)
+            local db = DB(); if not db then return end
+            local list, _, at = ns.SOUNDS[p.tier], ns.GetTierSound(p.tier)
+            at = (at - 1 + (mouse == "RightButton" and -1 or 1)) % #list + 1
+            db.sounds[p.tier] = list[at].id
+            self:Refresh()
+            ns.PlayTierSound(p.tier)
+        end)
+        pick:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        pick:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine("Left click: next sound")
+            GameTooltip:AddLine("Right click: previous sound")
+            GameTooltip:Show()
+        end)
+        pick:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        function pick:Refresh() self:SetText((ns.GetTierSound(p.tier)).name) end
+        widgets[#widgets + 1] = pick
+        Button("SoundTest" .. i, "Test", 50, R + 214, y, function() ns.PlayTierSound(p.tier) end)
+    end
+
     -- Preview row
-    Label("Preview", "GameFontNormal", L, -362)
+    Label("Preview (click to hear)", "GameFontNormal", L, -362)
     for i, p in ipairs(PREVIEW) do
         local name = PREFIX .. "Preview" .. i
         local b = MakeFrame("Button", name, panel, "ItemButtonTemplate")
@@ -226,7 +252,7 @@ local function Build()
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        b:SetScript("OnClick", nil)
+        b:SetScript("OnClick", function(self) ns.PlayTierSound(self.tier) end)
         previews[#previews + 1] = b
     end
 
@@ -247,7 +273,7 @@ function panel.ResetDefaults()
     for k, v in pairs(ns.defaults) do
         if type(v) ~= "table" then db[k] = v end
     end
-    db.glow = {}
+    db.glow, db.sounds = {}, {}
     ns.MergeDefaults(db, ns.defaults)
     panel.Refresh()
     ns.HideAllGlows()

@@ -88,12 +88,89 @@ for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
     if f then pcall(f.HookScript, f, "OnShow", Soon) end
 end
 
+-- Upgrade drop sound ------------------------------------------------------------
+
+-- Choices per tier, shown in the options panel; the first is the default. IDs are Blizzard sound
+-- kits, all present in Forever 1.60.1's SoundKitConstants. id 0 = no sound.
+ns.SOUNDS = {
+    bronze = {
+        { id = 3175, name = "Map ping" }, { id = 120, name = "Coins" }, { id = 1204, name = "Gems" },
+        { id = 3081, name = "Whisper" }, { id = 18019, name = "Friend online" }, { id = 0, name = "None" },
+    },
+    silver = {
+        { id = 10590, name = "Gem cut" }, { id = 5274, name = "Auction house" }, { id = 44294, name = "Mission complete" },
+        { id = 79739, name = "Social pop-up" }, { id = 31581, name = "Bonus roll" }, { id = 0, name = "None" },
+    },
+    gold = {
+        { id = 51402, name = "Item won" }, { id = 878, name = "Quest complete" }, { id = 17316, name = "Dungeon reward" },
+        { id = 50893, name = "Loot banner" }, { id = 73919, name = "Recipe learned" }, { id = 0, name = "None" },
+    },
+    rainbow = {
+        { id = 63971, name = "Legendary" }, { id = 31578, name = "Epic" }, { id = 118238, name = "Empowered item" },
+        { id = 51561, name = "Warforged" }, { id = 77003, name = "Prestige rank" }, { id = 0, name = "None" },
+    },
+}
+local RANK = { bronze = 1, silver = 2, gold = 3, rainbow = 4 }
+local WAIT = 5 -- seconds to wait for item data before giving up on a drop
+
+-- The chosen sound for a tier and its position in the list
+function ns.GetTierSound(tier)
+    local list = ns.SOUNDS[tier]
+    local saved = RainbowUpgradeDB and RainbowUpgradeDB.sounds and RainbowUpgradeDB.sounds[tier]
+    for i, s in ipairs(list) do
+        if s.id == saved then return s, i end
+    end
+    return list[1], 1
+end
+
+function ns.PlayTierSound(tier)
+    local id = ns.GetTierSound(tier).id
+    if id > 0 then pcall(PlaySound, id) end
+end
+
+local drops, heard = {}, {} -- drops still to be scored; drops already queued from the open loot window
+
+local function QueueDrop(link)
+    if link then drops[#drops + 1] = { link = link, expires = GetTime() + WAIT } end
+end
+
+-- Links are stored right away: auto-loot can empty the window before we score them
+local function QueueLoot()
+    for slot = 1, (GetNumLootItems and GetNumLootItems() or 0) do
+        local link = GetLootSlotLink(slot)
+        if link and not heard[slot] then
+            heard[slot] = true
+            QueueDrop(link)
+        end
+    end
+end
+
+-- Runs on the throttled refresh, so several drops at once make one sound: the best tier's
+ns.RegisterRefresher(function()
+    local best
+    for i = #drops, 1, -1 do
+        local tier = ns.TierFor(drops[i].link, i)
+        if tier and RANK[tier] > (RANK[best] or 0) then best = tier end
+        if tier ~= nil or GetTime() > drops[i].expires then table.remove(drops, i) end
+    end
+    if best and ns.IsEnabled("sound") then ns.PlayTierSound(best) end
+end)
+
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "START_LOOT_ROLL", "CANCEL_LOOT_ROLL" }) do
+for _, e in ipairs({ "LOOT_READY", "LOOT_OPENED", "LOOT_SLOT_CLEARED", "LOOT_CLOSED", "START_LOOT_ROLL", "CANCEL_LOOT_ROLL" }) do
     pcall(events.RegisterEvent, events, e)
 end
-events:SetScript("OnEvent", function(_, event)
-    if event == "LOOT_CLOSED" then HideLoot() else Soon() end
+events:SetScript("OnEvent", function(_, event, rollID)
+    if event == "LOOT_CLOSED" then
+        wipe(heard)
+        HideLoot()
+        return
+    elseif event == "LOOT_READY" or event == "LOOT_OPENED" then
+        pcall(QueueLoot)
+    elseif event == "START_LOOT_ROLL" and GetLootRollItemLink then
+        QueueDrop(GetLootRollItemLink(rollID))
+    end
+    Soon()
 end)
 
 -- Tooltip line ------------------------------------------------------------------
@@ -105,22 +182,12 @@ local function Hex(r, g, b)
     return ("%02x%02x%02x"):format(math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
 end
 
-local function RainbowText(text)
-    local out, len = {}, #text
-    for i = 1, len do
-        local r, g, b = 1, 0.5, 1
-        if ns.Glow and ns.Glow.HSVtoRGB then r, g, b = ns.Glow.HSVtoRGB((i - 1) / len, 0.75, 1) end
-        out[i] = "|cff" .. Hex(r, g, b) .. text:sub(i, i) .. "|r"
-    end
-    return table.concat(out)
-end
-
 local function LineFor(tier, pct)
     local text = ("RainbowUpgrade: %s upgrade (%s)"):format(LABELS[tier] or tier,
         pct and ("+%d%%"):format(math.floor(pct + 0.5)) or "empty slot")
     if COLORS[tier] then return "|cff" .. COLORS[tier] .. text .. "|r" end
     local db = RainbowUpgradeDB
-    if db and db.glow and db.glow.topStyle == "rainbow" then return RainbowText(text) end
+    if not (db and db.glow and db.glow.topStyle == "class") then return "|cfffff3c4" .. text .. "|r" end -- holy white-gold
     local _, class = UnitClass("player")
     local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
     if c then return "|cff" .. Hex(c.r, c.g, c.b) .. text .. "|r" end
