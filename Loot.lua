@@ -188,10 +188,13 @@ local function LineFor(tier, pct)
     if COLORS[tier] then return "|cff" .. COLORS[tier] .. text .. "|r" end
     local db = RainbowUpgradeDB
     if not (db and db.glow and db.glow.topStyle == "class") then return "|cfffff3c4" .. text .. "|r" end -- holy white-gold
-    local _, class = UnitClass("player")
-    local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
-    if c then return "|cff" .. Hex(c.r, c.g, c.b) .. text .. "|r" end
-    return "|cffff80ff" .. text .. "|r"
+    return "|cff" .. Hex(unpack(ns.Glow.ClassColor())) .. text .. "|r"
+end
+
+-- Our tooltip line for a link, or nil if it is no upgrade
+function ns.UpgradeLine(link)
+    local tier, pct = ns.GetUpgradeInfo(link)
+    return tier and LineFor(tier, pct) or nil
 end
 
 -- [tooltip] = { link, line count after our line }: skip if that tooltip still holds our line
@@ -203,9 +206,9 @@ local function OnItem(tt)
     if not link then return end
     local prev = added[tt]
     if prev and prev[1] == link and tt:NumLines() >= prev[2] then return end
-    local tier, pct = ns.GetUpgradeInfo(link)
-    if not tier then return end
-    tt:AddLine(LineFor(tier, pct))
+    local line = ns.UpgradeLine(link)
+    if not line then return end
+    tt:AddLine(line)
     added[tt] = { link, tt:NumLines() }
     tt:Show() -- resize to fit the new line
 end

@@ -74,7 +74,7 @@ local function near(got, want) if math.abs(got - want) > 1e-6 then error("got " 
 local STR = "ITEM_MOD_STRENGTH_SHORT"
 
 for _, f in ipairs({ "Glow", "Core", "Weights", "Scoring", "Bags", "Quests", "AuctionHouse", "Merchant", "Loot",
-    "Baganator", "Options" }) do
+    "Baganator", "DialogueUI", "Options" }) do
     test("syntax: " .. f .. ".lua", function() assert(loadfile(f .. ".lua")) end)
 end
 
@@ -133,6 +133,20 @@ end)
 test("empty slot is top tier", function()
     setup("MAGE", 60)
     eq(ns.IsUpgrade(ring({ int = 1 })), "rainbow")
+end)
+
+test("BUG: lighter armor counts too; heavier than the class can wear does not", function()
+    setup("WARRIOR", 4)
+    local function boots(sub, armor, x) return item("INVTYPE_FEET", 4, sub, { armor = armor }, x) end
+    eq(ns.IsUpgrade(boots(1, 10)), "rainbow", "cloth, empty slot")
+    eq(ns.IsUpgrade(boots(2, 20)), "rainbow", "leather, empty slot")
+    eq(ns.IsUpgrade(boots(4, 90)), false, "plate before 40")
+    worn[8] = boots(3, 50); ns.ClearScoreCache()
+    eq(ns.IsUpgrade(boots(2, 20)), false, "leather worse than worn mail")
+    setup("MAGE", 4)
+    eq(ns.IsUpgrade(boots(2, 20)), false, "leather on a mage")
+    setup("WARRIOR", 80, nil, { toc = 110005, dual = false })
+    eq(ns.IsUpgrade(boots(2, 20)), false, "Retail keeps to the class armor type")
 end)
 
 test("weapon DPS vs stats: level 40 Arms example", function()

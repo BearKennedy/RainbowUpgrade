@@ -7,7 +7,7 @@ local addonName, ns = ...
 --   gold    : warmth. A slow swell of amber and a rare sweep of polished light.
 --   rainbow : TOP tier, a gift from above. A shaft of light descends and lands; then it rests
 --             under a halo, in soft rays, with a few motes rising.
---             Style "divine" is ivory and pale gold; "class" leans it toward your class colour.
+--             Style "divine" is ivory and pale gold; "class" is lit in your class colour.
 
 local Glow = {}
 ns.Glow = Glow
@@ -35,11 +35,13 @@ local style = {
 --   turn, tilt    texture anchor points for rotation / scale (default CENTER)
 --   loops         groups that repeat (bounce = there and back);  intro = group played once on arrival
 --   lead          on arrival the loops start from the beginning (after the intro if there is one)
+--   crown         drawn on a frame above neighbouring icons and their glows
+--   plain         keeps its colour in the "class" style
 --   drift         rising mote: picks a new sideways spot each loop
 -- Animation: { kind, from, to, seconds, easing, order, delay }
 --   "alpha" from -> to | "spin" degrees | "scale" from -> to | "grow" (vertical scale) | "move" x, y
 ---------------------------------------------------------------------------
-local IVORY, PALE, HALO = { 1.00, 0.97, 0.88 }, { 1.00, 0.87, 0.58 }, { 1.00, 0.88, 0.56 }
+local IVORY, PALE, HALO = { 1.00, 0.97, 0.88 }, { 1.00, 0.87, 0.58 }, { 1.00, 0.78, 0.30 }
 local RIM = 128 / 112 -- the rim/mask textures have a margin around the icon
 
 local function Rise(from, to, up, down)
@@ -110,9 +112,15 @@ local TIERS = {
               loops = { Rise(0.26, 0.42, 3.2, 3.9), { bounce = true, { "spin", 7, 0, 5.3, "IN_OUT" } } } },
             { tex = "rays", on = "bloom", mirror = true, color = PALE, w = 2, h = 2, y = -0.24, alpha = 0.2, turn = "TOP", tilt = "TOP",
               loops = { Rise(0.10, 0.30, 2.6, 3.0), { bounce = true, { "spin", -8, 0, 4.1, "IN_OUT" } } } },
-            { tex = "nimbus", on = "bloom", blend = "BLEND", color = HALO, w = 0.84, h = 0.42, y = 0.72, alpha = 1,
+            -- the halo floats over the slot above in a packed bag, so it gets a dark outline, a bright
+            -- core and its own frame on top of the neighbours
+            { tex = "nimbusshade", on = "bloom", blend = "BLEND", crown = true, plain = true, color = { 0.05, 0.02, 0 }, w = 1.02, h = 0.56, y = 0.70, alpha = 0.4,
+              intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } } },
+            { tex = "nimbus", on = "bloom", blend = "BLEND", crown = true, color = HALO, w = 1.02, h = 0.56, y = 0.70, alpha = 1,
+              intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } } },
+            { tex = "nimbus", on = "bloom", crown = true, color = HALO, w = 1.02, h = 0.56, y = 0.70, alpha = 0.8, -- its shine
               intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } },
-              loops = { { bounce = true, { "move", 0, 0.035, 3.4, "IN_OUT" } } } },
+              loops = { Rise(0.6, 1, 2.4, 3.0) } },
             Mote(-0.24, 0.85, 4.6, 0.9, IVORY),
             Mote(0.26, 0.75, 3.7, 0.8, PALE),
         },
@@ -129,7 +137,8 @@ local TIERS = {
 }
 Glow.TIERS = TIERS
 
-local CLASS_TINT = 0.35     -- how far the "class" style leans from ivory to the class colour
+local CLASS_TINT = 0.9      -- "class" style: how far the gold light (glow, rim, halo) goes to the class colour
+local CLASS_TINT_CORE = 0.55 -- ... and the ivory light (shaft, rays), which stays brighter
 local VARY = 0.15           -- every loop runs up to this much faster or slower, so icons never march in step
 local FADE_IN = 0.3         -- reopened bags: a plain fade, no arrival
 local FADE_OUT = 0.15
@@ -148,11 +157,14 @@ local function Try(obj, method, ...)
     if obj[method] then return obj[method](obj, ...) end
 end
 
+-- Blizzard's warlock colour is a pale blue-lavender; as light it needs real purple
+local GLOW_CLASS_COLORS = { WARLOCK = { r = 0.60, g = 0.20, b = 1.00 } }
+
 local classColor
 local function ClassColor()
     if not classColor then
         local _, class = UnitClass("player")
-        local c = class and ((CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class]) or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+        local c = class and ((CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class]) or GLOW_CLASS_COLORS[class] or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
             or (C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(class)))
         if not c then return IVORY end -- not known yet; don't cache
         classColor = { c.r, c.g, c.b }
@@ -160,9 +172,9 @@ local function ClassColor()
     return classColor
 end
 
-local function LayerColor(cfg, c)
-    if not (cfg.top and style.topStyle == "class") then return c[1], c[2], c[3] end
-    local k, t = ClassColor(), CLASS_TINT
+local function LayerColor(cfg, c, plain)
+    if plain or not (cfg.top and style.topStyle == "class") then return c[1], c[2], c[3] end
+    local k, t = ClassColor(), c == IVORY and CLASS_TINT_CORE or CLASS_TINT
     return c[1] + (k[1] - c[1]) * t, c[2] + (k[2] - c[2]) * t, c[3] + (k[3] - c[3]) * t
 end
 
@@ -285,7 +297,13 @@ local function NewSet(f, cfg)
             box:SetFrameLevel(f:GetFrameLevel() + i)
             set[name] = box
             for n, def in ipairs(defs) do
-                local layer = NewLayer(box, def, min(n - 1, 7))
+                if def.crown and not set.crown then
+                    set.crown = CreateFrame("Frame", nil, box) -- child of the idle box: fades with it
+                    set.crown:SetAllPoints(f)
+                    set.crown:EnableMouse(false)
+                    set.crown:SetFrameLevel(f:GetFrameLevel() + 5)
+                end
+                local layer = NewLayer(def.crown and set.crown or box, def, min(n - 9, 7)) -- sublevels run from -8 to 7
                 layer.arriving = i == 2
                 set.layers[#set.layers + 1] = layer
             end
@@ -326,7 +344,7 @@ local function Configure(f, set)
         end
         layer.Place()
         if layer.mask then layer.mask:SetSize(RIM * w, RIM * h) end
-        tex:SetVertexColor(LayerColor(set.cfg, def.color))
+        tex:SetVertexColor(LayerColor(set.cfg, def.color, def.plain))
         tex:SetAlpha(def.alpha * gain)
         tex:SetShown(style[def.on] and not layer.unusable)
 
@@ -499,6 +517,15 @@ function Glow.HideAll()
     end
 end
 
+-- Play the arrival again (options preview)
+function Glow.Replay(button)
+    local f = button and glows[button]
+    if f and active[f] and f:IsVisible() then
+        f.fresh = true
+        Start(f)
+    end
+end
+
 function Glow.GetTier(button)
     local f = button and glows[button]
     return f and active[f] and f.tier or nil
@@ -532,6 +559,8 @@ function Glow.GetStyle()
     for k, v in pairs(style) do copy[k] = v end
     return copy
 end
+
+Glow.ClassColor = ClassColor -- { r, g, b }, shared with the tooltip line
 
 -- r, g, b of the top tier in the current style
 function Glow.GetTopColor()

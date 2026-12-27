@@ -68,7 +68,20 @@ test("top tier: light arrives once, then it is calm", function()
     Glow.Show(b, "rainbow"); run(0.5)
     assert(lit(b, "ring") == 1 and lit(b, "flash") == 1, "no arrival")
     run(2); eq(lit(b, "ring") + lit(b, "flash"), 0, "arrival leftovers"); eq(lit(b, "shaft"), 1, "only the faint resting shaft")
-    eq(lit(b, "nimbus"), 1); eq(lit(b, "rays"), 2)
+    eq(lit(b, "nimbus"), 2); eq(lit(b, "rays"), 2)
+end)
+
+test("top tier: the halo is drawn above neighbouring icons and their glows", function()
+    setup()
+    local b, neighbour = button(), button()
+    Glow.Show(b, "rainbow"); Glow.Show(neighbour, "gold"); run(3)
+    local halo, highest = nil, 0
+    for _, g in ipairs(Mock.groups) do
+        local tex = g.owner
+        if tex.file and tex.file:find("nimbus", 1, true) then halo = tex.parent:GetFrameLevel()
+        elseif tex.file then highest = math.max(highest, tex.parent:GetFrameLevel()) end
+    end
+    assert(halo > highest, "halo at " .. halo .. ", other glows up to " .. highest)
 end)
 
 test("refreshes never replay the arrival or restart loops", function()
@@ -81,9 +94,9 @@ test("refreshes never replay the arrival or restart loops", function()
     local after = 0
     for _, g in ipairs(Mock.groups) do after = after + (g.plays or 0) end
     eq(after, before, "groups played")
-    Glow.Hide(b); Glow.Show(b, "rainbow"); eq(lit(b, "nimbus"), 1, "hide + show in one frame"); run(0.5)
+    Glow.Hide(b); Glow.Show(b, "rainbow"); eq(lit(b, "nimbus"), 2, "hide + show in one frame"); run(0.5)
     Glow.HideAll(); run(0.25); Glow.Show(b, "rainbow"); run(0.5)
-    eq(lit(b, "ring"), 0, "arrival after a quick refresh"); eq(lit(b, "nimbus"), 1)
+    eq(lit(b, "ring"), 0, "arrival after a quick refresh"); eq(lit(b, "nimbus"), 2)
     Glow.Hide(b); run(2); Glow.Show(b, "rainbow"); run(0.5); eq(lit(b, "ring"), 1, "a later item arrives again")
 end)
 
@@ -93,7 +106,7 @@ test("closing a bag stops everything; reopening fades in without an arrival", fu
     Glow.Show(b, "rainbow"); run(3)
     bag:Hide(); eq(playing(), 0, "running while hidden")
     run(5); bag:Show(); run(0.5)
-    eq(lit(b, "ring"), 0); eq(lit(b, "nimbus"), 1)
+    eq(lit(b, "ring"), 0); eq(lit(b, "nimbus"), 2)
     bag:Hide(); Glow.Hide(b); bag:Show(); eq(lit(b), 0, "hidden while the bag was closed")
     bag:Hide(); Glow.Show(b, "gold"); eq(playing(), 0); bag:Show(); run(1); assert(lit(b) >= 3)
     Glow.Hide(b); bag:Hide(); bag:Show(); run(0.1); eq(lit(b), 0, "bag closed during the fade-out")
@@ -118,7 +131,7 @@ test("arrivals are staggered and only a few top ones run together", function()
     for _, b in ipairs(list) do rings = rings + lit(b, "ring") end
     eq(rings, 3)
     run(1.5)
-    for i, b in ipairs(list) do eq(lit(b, "nimbus"), 1, "icon " .. i) end
+    for i, b in ipairs(list) do eq(lit(b, "nimbus"), 2, "icon " .. i) end
 end)
 
 test("options: switches, size, intensity and class colour", function()
@@ -133,7 +146,7 @@ test("options: switches, size, intensity and class colour", function()
     local s = Glow.GetStyle(); eq(s.size, 16); eq(s.speed, 3); eq(s.topStyle, "divine")
     run(1); assert(lit(b, "rim") == 1 and lit(b, "halo") == 1, "layers come back")
     local r = Glow.GetTopColor(); eq(r, 1)
-    Glow.SetStyle({ topStyle = "class" }); r = Glow.GetTopColor(); assert(r < 0.8 and r > 0.6, "leans to mage blue")
+    Glow.SetStyle({ topStyle = "class" }); r = Glow.GetTopColor(); assert(r < 0.65 and r > 0.5, "clearly mage blue")
 end)
 
 test("sizes: not laid out yet, then measured; wide quest buttons light only the icon", function()

@@ -205,6 +205,7 @@ SlashCmdList.RAINBOWUPGRADE = function(msg)
         ns.Print(("bags area %s, glow API %s"):format(ns.IsEnabled("bags") and "enabled" or "DISABLED",
             ns.Glow and ns.Glow.Show and "ok" or "MISSING"))
         if ns.BaganatorStatus then ns.Print(ns.BaganatorStatus()) end
+        if ns.DialogueUIStatus then ns.Print(ns.DialogueUIStatus()) end
         return
     elseif cmd == "debug" then
         db.debug = not db.debug

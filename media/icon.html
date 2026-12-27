@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+  html,body{margin:0;width:512px;height:512px;overflow:hidden;background:transparent;}
+  .slot{position:absolute;left:106px;top:106px;width:300px;height:300px;}
+  .bloom{position:absolute;inset:-70px;border-radius:60px;filter:blur(34px);
+    background:conic-gradient(#ff4d6d,#ffb347,#fff35c,#5cff8a,#4dd2ff,#8a6bff,#ff4dd8,#ff4d6d);}
+  .icon{position:absolute;inset:0;border-radius:22px;border:7px solid #1a1a1a;
+    box-shadow:0 0 0 4px #50504a, inset 0 0 40px rgba(0,0,0,.7);overflow:hidden;
+    background:radial-gradient(circle at 35% 30%,#3c3f4a,#15161b 75%);}
+  .icon svg{position:absolute;inset:32px;width:236px;height:236px}
+  .fill{position:absolute;inset:0;mix-blend-mode:screen;
+    background:conic-gradient(rgba(255,77,109,.5),rgba(255,243,92,.5),rgba(92,255,138,.5),rgba(77,210,255,.5),rgba(138,107,255,.5),rgba(255,77,109,.5));}
+  .glint{position:absolute;inset:-40%;mix-blend-mode:screen;
+    background:linear-gradient(135deg,transparent 42%,rgba(255,255,255,.75) 50%,transparent 58%);}
+  .spark{position:absolute;width:58px;height:58px;mix-blend-mode:screen;border-radius:50%;
+    background:radial-gradient(circle,#fff 0 12%,transparent 13%),
+      conic-gradient(from 0deg,transparent 0 40deg,rgba(255,255,255,.95) 45deg,transparent 50deg 130deg,rgba(255,255,255,.95) 135deg,transparent 140deg 220deg,rgba(255,255,255,.95) 225deg,transparent 230deg 310deg,rgba(255,255,255,.95) 315deg,transparent 320deg);}
+</style></head><body>
+<div class="slot">
+  <div class="bloom"></div>
+  <div class="icon">
+    <svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="12" fill="#2b2f36" stroke="#e8e8f0" stroke-width="3"/><path d="M32 6l5 14H27zM32 58l-5-14h10zM6 32l14-5v10zM58 32l-14 5V27z" fill="#e8e8f0"/><circle cx="32" cy="32" r="5" fill="#ff4dd8"/></svg>
+    <div class="fill"></div>
+    <div class="glint"></div>
+    <div class="spark" style="top:18px;left:26px"></div>
+    <div class="spark" style="top:204px;left:208px"></div>
+    <div class="spark" style="top:110px;left:218px;transform:scale(.6)"></div>
+  </div>
+</div>
+</body></html>

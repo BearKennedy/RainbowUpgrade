@@ -280,6 +280,9 @@ local function CanUse(equipLoc, reqLevel, classID, subclassID)
                 if best == 4 then best = 3
                 elseif best == 3 and class ~= "EVOKER" then best = 2 end
             end
+            -- Early clients: lighter armor is fine (often all a low level gets); its armor value is scored.
+            -- Later ones reward wearing only the class's own type.
+            if EARLY_ARMOR then return subclassID <= best end
             return subclassID == best
         end
     end

@@ -11,7 +11,7 @@ Every piece of gear you can use is scored against what you're wearing. If it's b
 | 🟫 **Bronze** | 0 – 10% better | An ember: copper rim with a low warmth from beneath |
 | ⬜ **Silver** | 10 – 30% better | Moonlight: a still, cool rim with one light gliding around it |
 | 🟨 **Gold** | 30 – 60% better | Warm amber that slowly swells, with a rare sweep of polished light |
-| ⭐ **Top** | 60%+ better, or fills an empty slot | A gift from above: a shaft of light lands on the item, then it rests under a halo in soft rays (**Divine**, or tinted with your **class colour**) |
+| ⭐ **Top** | 60%+ better, or fills an empty slot | A gift from above: a shaft of light lands on the item, then it rests under a halo in soft rays (**Divine**, or lit in your **class colour**) |
 
 ![The four glows over time](media/glow_preview.png)
 
@@ -22,7 +22,7 @@ Every piece of gear you can use is scored against what you're wearing. If it's b
 | Place | What you see |
 |---|---|
 | **Bags** | Default Blizzard bags *and* [Baganator](https://www.curseforge.com/wow/addons/baganator) |
-| **Quest rewards** | Quest reward and choice items (quest giver and quest log) |
+| **Quest rewards** | Quest reward and choice items (quest giver and quest log), including DialogueUI |
 | **Vendors** | Merchant items on every page (not the buyback tab) |
 | **Loot window** | World drops, mobs, chests |
 | **Need/Greed rolls** | Dungeon and raid group loot |
@@ -71,9 +71,9 @@ RainbowUpgrade appears in the minimap AddOn menu (top right):
 | `/rgu <area>` | Toggle one area: `bags`, `quests`, `auction`, `merchant`, `loot`, `tooltip`, `sound` |
 | `/rgu on <area>` / `/rgu off <area>` | Turn one area on or off |
 | `/rgu config` (or `/rgu options`) | Open the options panel |
-| `/rgu test` | Test mode: every bag/loot item cycles through all four glows |
+| `/rgu test` | Test mode: every bag/loot item (and DialogueUI quest reward) cycles through all four glows |
 | `/rgu status` | Show which areas are enabled |
-| `/rgu diag` | Diagnostics: bag frames found, items scanned, tier counts, Baganator status |
+| `/rgu diag` | Diagnostics: bag frames found, items scanned, tier counts, Baganator and DialogueUI status |
 | `/rgu debug` | Print hidden errors to chat (for bug reports) |
 
 ### Options panel
@@ -85,14 +85,14 @@ RainbowUpgrade appears in the minimap AddOn menu (top right):
 - **Intensity**, **animation speed** and **bloom size** sliders
 - Toggle **icon fill**, **outer bloom** and **sparkles**
 - **Sound when an upgrade drops** on/off, with a choice of sounds and a **Test** button for each tier
-- **Live preview** of all four tiers (click one to hear its drop sound)
+- **Live preview** of all four tiers (click one to replay it with its drop sound)
 - Reset to defaults
 
 ---
 
 ## How upgrades are decided
 
-1. **Is it gear you can use?** The item must be equippable, meet your level requirement, be an armor type and weapon type your class can use, and must not carry only primary stats your spec has no use for (e.g. Intellect for a Rogue).
+1. **Is it gear you can use?** The item must be equippable, meet your level requirement, be an armor type and weapon type your class can use (lighter armor counts too, except on Retail and MoP+), and must not carry only primary stats your spec has no use for (e.g. Intellect for a Rogue).
 2. **What would it replace?** The item must beat everything you'd have to take off:
    - Two-handers must beat main hand + off hand together.
    - A one-hander is compared with your two-hander on its own.
@@ -115,6 +115,12 @@ If [Baganator](https://www.curseforge.com/wow/addons/baganator) is installed, Ra
 - **Upgrade plugin:** RainbowUpgrade is also registered as a Baganator upgrade plugin, so Baganator's own upgrade arrow and `upgrade` search can use the same scoring. Pick it (or another plugin) in Baganator's settings.
 
 `/rgu diag` shows whether the Baganator integration is active.
+
+## DialogueUI support
+
+If DialogueUI is installed, its quest rewards glow too. RainbowUpgrade also registers as its item evaluator, so DialogueUI's upgrade arrow and reward tooltip use the same scoring instead of item level. If Pawn is installed, Pawn keeps the arrow and tooltip; the glow still works.
+
+Turning the `quests` area off removes both the glow and the arrow.
 
 ---
 
@@ -145,6 +151,7 @@ If [Baganator](https://www.curseforge.com/wow/addons/baganator) is installed, Ra
 | `Scoring.lua` | Usability checks, spec detection, slot comparison, scoring and tiers |
 | `Bags.lua` | Blizzard bag scanner |
 | `Baganator.lua` | Baganator corner-widget and upgrade-plugin integration |
+| `DialogueUI.lua` | DialogueUI reward glow, upgrade arrow and tooltip |
 | `Quests.lua` | Quest reward buttons |
 | `Merchant.lua` | Vendor items |
 | `Loot.lua` | Loot window, Need/Greed roll frames, drop sounds, tooltip line |

@@ -194,6 +194,7 @@ local function Build()
         db.glow.topStyle = (db.glow.topStyle == "class") and "divine" or "class"
         self:SetText(StyleText(db.glow.topStyle))
         GlowChanged()
+        ns.Glow.Replay(previews[#previews]) -- show the new look on the Top icon
     end)
     function styleBtn:Refresh(db) self:SetText(StyleText(db.glow.topStyle)) end
     widgets[#widgets + 1] = styleBtn
@@ -229,7 +230,7 @@ local function Build()
     end
 
     -- Preview row
-    Label("Preview (click to hear)", "GameFontNormal", L, -362)
+    Label("Preview (click to replay)", "GameFontNormal", L, -362)
     for i, p in ipairs(PREVIEW) do
         local name = PREFIX .. "Preview" .. i
         local b = MakeFrame("Button", name, panel, "ItemButtonTemplate")
@@ -252,7 +253,10 @@ local function Build()
             GameTooltip:Show()
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        b:SetScript("OnClick", function(self) ns.PlayTierSound(self.tier) end)
+        b:SetScript("OnClick", function(self)
+            ns.PlayTierSound(self.tier)
+            ns.Glow.Replay(self)
+        end)
         previews[#previews + 1] = b
     end
 

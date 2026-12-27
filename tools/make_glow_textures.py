@@ -108,7 +108,7 @@ def ring(x, y):
     return (0.55 * gauss(d, 2.6) + 0.45 * (exp(d / 12) if d < 0 else exp(-d / 3.5))) * smooth(13, 6, d)
 
 
-def nimbus(x, y):  # the halo: a flat ring seen from slightly below, nearer edge brighter
+def nimbus(x, y, line=3.6):  # the halo: a flat ring seen from slightly below, nearer edge brighter
     k = 3.3
     r = math.hypot(x, y * k)
     a = math.atan2(y * k, x)
@@ -116,7 +116,11 @@ def nimbus(x, y):  # the halo: a flat ring seen from slightly below, nearer edge
     grad = math.hypot(cos(a), sin(a) * k)
     d = (r - 50) / grad
     near = 0.72 + 0.28 * sin(a)
-    return near * min(1.0, gauss(d, 2.7) + 0.30 * exp(-abs(d) / 5.0)) * edge(x, y, 128, 64, 4)
+    return near * min(1.0, gauss(d, line) + 0.30 * exp(-abs(d) / 5.0)) * edge(x, y, 128, 64, 4)
+
+
+def nimbusshade(x, y):  # soft dark backing, so the halo stands out on any icon
+    return nimbus(x, y, 5.5)
 
 
 def mote(x, y):
@@ -142,5 +146,6 @@ if __name__ == "__main__":
     for fn in (halo, rim, rimmask, iconmask, wash, crest, moon, sheen, rays, shaft, flash, ring):
         write(fn.__name__, fn)
     write("nimbus", nimbus, 128, 64)
+    write("nimbusshade", nimbusshade, 128, 64)
     write("mote", mote, 32, 32)
     print("wrote", ", ".join(sorted(os.listdir(OUT))))
