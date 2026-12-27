@@ -4,7 +4,7 @@
 ## Author: RainbowUpgrade
 ## Version: 1.0.0
 ## SavedVariables: RainbowUpgradeDB
-## OptionalDeps: Baganator
+## OptionalDeps: Baganator, DialogueUI
 ## IconTexture: Interface\Icons\INV_Misc_Gem_Variety_01
 ## AddonCompartmentFunc: RainbowUpgrade_OnCompartmentClick
 ## AddonCompartmentFuncOnEnter: RainbowUpgrade_OnCompartmentEnter
@@ -15,6 +15,7 @@
 
 Glow.lua
 Core.lua
+Weights.lua
 Scoring.lua
 Bags.lua
 Quests.lua
@@ -22,4 +23,5 @@ AuctionHouse.lua
 Merchant.lua
 Loot.lua
 Baganator.lua
+DialogueUI.lua
 Options.lua

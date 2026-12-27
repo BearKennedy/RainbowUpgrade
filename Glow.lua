@@ -1,200 +1,207 @@
 local addonName, ns = ...
 
--- RainbowUpgrade: Glow.lua
--- Icon-only glows (anchored to the item icon, not the whole button). Each glow = tinted fill over the entire icon + a soft rim
--- + an outer bloom past the edges, animated by one shared OnUpdate driver.
---   bronze  : subtle copper breath
---   silver  : silver fill, periodic diagonal glint
---   gold    : gold fill, strong bloom, glint + twinkle sparkles, small pop-in
---   rainbow : TOP tier. Style "class" (player class colour) or "rainbow"
---             (whole icon cycles through hues). Strongest bloom, fast glint,
---             lots of sparkles, big pop-in burst.
+-- Upgrade glows, drawn over the item icon only. All motion runs in engine AnimationGroups, so it
+-- plays at the full frame rate and no Lua runs per frame.
+--   bronze  : an ember. Copper rim, a low warmth from beneath.
+--   silver  : moonlight. A still, cool rim with one light gliding around it.
+--   gold    : warmth. A slow swell of amber and a rare sweep of polished light.
+--   rainbow : TOP tier, a gift from above. A shaft of light descends and lands; then it rests
+--             under a halo, in soft rays, with a few motes rising.
+--             Style "divine" is ivory and pale gold; "class" is lit in your class colour.
 
 local Glow = {}
 ns.Glow = Glow
 
-local floor, sin, cos, pi, random = math.floor, math.sin, math.cos, math.pi, math.random
+local random, max, min = math.random, math.max, math.min
 local GetTime = GetTime
 
----------------------------------------------------------------------------
--- User settings (Glow.SetStyle)
----------------------------------------------------------------------------
 local style = {
-    topStyle  = "class", -- "class" | "rainbow"
-    intensity = 0.9,     -- 0..1 overall alpha
-    speed     = 1,       -- 0.25..3 animation speed
-    fill      = true,    -- whole-icon fill
-    bloom     = true,    -- outer glow
-    sparkles  = true,
-    size      = 6,       -- 0..16 px bloom reach past a 36px icon (scales with icon size)
+    topStyle  = "divine", -- "divine" | "class"
+    intensity = 0.9,      -- 0..1 overall alpha
+    speed     = 1,        -- 0.25..3 animation speed
+    fill      = true,     -- light on the icon itself: rim, moonlight, warmth
+    bloom     = true,     -- light around it: outer glow, rays, halo, arrival light
+    sparkles  = true,     -- accents: gold's sheen, rising motes
+    size      = 6,        -- 0..16 reach of the outer glow
 }
 
 ---------------------------------------------------------------------------
--- Per-tier tuning
---   color       tint (top tier ignores it; uses class/rainbow colour)
---   fill        alpha of the flat tint over the whole icon
---   rim         alpha of the soft square highlight over the icon
---   bloom       alpha of the outer glow;  bloomScale = its size multiplier
---   breathRate  breaths/sec;  breathDepth = how deep (0 = steady)
---   glint       glint alpha (0 = none);  glintPeriod = sec between sweeps
---   sparkles    max simultaneous sparkles;  sparkleGap = max sec between pops
---   burst       pop-in burst strength when the glow appears (0 = none)
+-- Design. Sizes and offsets are fractions of the icon (1 = icon width), times are seconds.
+-- Layer:
+--   tex, color, blend ("ADD" unless given), flip (upside down), mirror (left-right)
+--   w, h, x, y    size and offset from the icon's centre;  alpha = resting alpha
+--   on            the option that switches it: "fill" | "bloom" | "sparkles"
+--   grow          follows the "Bloom size" option;  mask = texture it is clipped to
+--   turn, tilt    texture anchor points for rotation / scale (default CENTER)
+--   loops         groups that repeat (bounce = there and back);  intro = group played once on arrival
+--   lead          on arrival the loops start from the beginning (after the intro if there is one)
+--   crown         drawn on a frame above neighbouring icons and their glows
+--   plain         keeps its colour in the "class" style
+--   drift         rising mote: picks a new sideways spot each loop
+-- Animation: { kind, from, to, seconds, easing, order, delay }
+--   "alpha" from -> to | "spin" degrees | "scale" from -> to | "grow" (vertical scale) | "move" x, y
 ---------------------------------------------------------------------------
+local IVORY, PALE, HALO = { 1.00, 0.97, 0.88 }, { 1.00, 0.87, 0.58 }, { 1.00, 0.78, 0.30 }
+local RIM = 128 / 112 -- the rim/mask textures have a margin around the icon
+
+local function Rise(from, to, up, down)
+    return { { "alpha", from, to, up, "IN_OUT", 1 }, { "alpha", to, from, down, "IN_OUT", 2 } }
+end
+
+local function Mote(x, height, time, peak, color)
+    return { tex = "mote", on = "sparkles", color = color, w = 0.42, h = 0.42, x = x, y = -0.30, alpha = 0, drift = true,
+        loops = { { { "move", 0, height, time, "OUT", 1 },
+            { "alpha", 0, peak, time * 0.3, "OUT", 1 },
+            { "alpha", peak, 0, time * 0.5, "IN_OUT", 1, time * 0.5 } } } }
+end
+
+local function LandingMote(x, delay)
+    return { tex = "mote", on = "sparkles", color = IVORY, w = 0.5, h = 0.5, x = x, y = -0.25, alpha = 0,
+        intro = { { "move", x * 0.35, 0.95, 1.1, "OUT", 1, delay }, { "alpha", 0, 1, 0.15, "OUT", 1, delay },
+            { "alpha", 1, 0, 0.85, "IN", 1, delay + 0.25 } } }
+end
+
 local TIERS = {
     bronze = {
-        color = { 0.85, 0.52, 0.25 },
-        fill = 0.16, rim = 0.35, bloom = 0.30, bloomScale = 0.85,
-        breathRate = 0.35, breathDepth = 0.45,
-        glint = 0, glintPeriod = 0,
-        sparkles = 0, sparkleGap = 0,
-        burst = 0,
+        fade = { 0, 0.35 }, -- arrival: { delay, seconds } for the idle layers to appear
+        layers = {
+            { tex = "halo", on = "bloom", color = { 0.86, 0.42, 0.16 }, w = 2, h = 2, alpha = 0.2, grow = true,
+              loops = { Rise(0.16, 0.30, 2.1, 3.1) } },
+            { tex = "rim", on = "fill", blend = "BLEND", color = { 0.74, 0.43, 0.23 }, w = RIM, h = RIM, alpha = 0.75 },
+            { tex = "wash", on = "fill", flip = true, color = { 0.95, 0.38, 0.10 }, w = RIM, h = RIM, alpha = 0.2,
+              loops = { Rise(0.14, 0.36, 1.7, 2.6) } },
+        },
     },
     silver = {
-        color = { 0.80, 0.86, 1.00 },
-        fill = 0.22, rim = 0.50, bloom = 0.45, bloomScale = 0.95,
-        breathRate = 0.45, breathDepth = 0.35,
-        glint = 0.75, glintPeriod = 4.0,
-        sparkles = 0, sparkleGap = 0,
-        burst = 0,
+        fade = { 0, 0.3 },
+        layers = {
+            { tex = "halo", on = "bloom", color = { 0.62, 0.72, 0.92 }, w = 2, h = 2, alpha = 0.26, grow = true },
+            { tex = "rim", on = "fill", blend = "BLEND", color = { 0.56, 0.61, 0.70 }, w = RIM, h = RIM, alpha = 0.68 },
+            -- the moonlight eases to a stop at the top left, rests, then goes round again
+            { tex = "moon", on = "fill", mask = "rimmask", color = { 0.90, 0.95, 1.00 }, w = 1.72, h = 1.72, alpha = 1, lead = true,
+              intro = { { "spin", -360, 0, 0.9, "OUT" } },
+              loops = { { { "spin", -360, 0, 5.2, "IN_OUT" } } } },
+        },
     },
     gold = {
-        color = { 1.00, 0.78, 0.18 },
-        fill = 0.30, rim = 0.65, bloom = 0.75, bloomScale = 1.10,
-        breathRate = 0.60, breathDepth = 0.30,
-        glint = 1.00, glintPeriod = 3.0,
-        sparkles = 3, sparkleGap = 1.4,
-        burst = 0.6,
+        fade = { 0, 0.4 },
+        layers = {
+            { tex = "halo", on = "bloom", color = { 1.00, 0.60, 0.12 }, w = 2, h = 2, alpha = 0.6, grow = true,
+              intro = { { "scale", 0.85, 1, 0.45, "OUT" } },
+              loops = { Rise(0.48, 0.85, 1.4, 2.6) } },
+            { tex = "rim", on = "fill", blend = "BLEND", color = { 1.00, 0.77, 0.28 }, w = RIM, h = RIM, alpha = 1 },
+            { tex = "rimmask", on = "fill", color = { 1.00, 0.55, 0.10 }, w = RIM, h = RIM, alpha = 0.3,
+              loops = { Rise(0.18, 0.42, 1.6, 2.8) } },
+            { tex = "sheen", on = "sparkles", mask = "iconmask", color = { 1.00, 0.90, 0.62 }, w = 1.5, h = 1.5, x = -1.35, alpha = 0.7, lead = true,
+              loops = { { { "move", 2.7, 0, 1.0, "IN_OUT", 1, 0.1 }, { "move", 0, 0, 5.5, nil, 2 } } } },
+            Mote(0.18, 0.75, 4.2, 0.8, { 1.00, 0.80, 0.40 }),
+        },
     },
     rainbow = {
         top = true,
-        fill = 0.38, rim = 0.85, bloom = 1.00, bloomScale = 1.30,
-        breathRate = 0.80, breathDepth = 0.35,
-        glint = 1.00, glintPeriod = 2.2,
-        sparkles = 5, sparkleGap = 0.7,
-        burst = 1.0,
+        fade = { 0.38, 1.1 },
+        layers = {
+            { tex = "halo", on = "bloom", color = PALE, w = 2, h = 2, alpha = 0.3, grow = true, loops = { Rise(0.24, 0.40, 2.7, 3.3) } },
+            { tex = "rim", on = "fill", blend = "BLEND", color = PALE, w = RIM, h = RIM, alpha = 0.4 },
+            { tex = "crest", on = "fill", color = IVORY, w = RIM, h = RIM, alpha = 0.85, loops = { Rise(0.7, 0.95, 2.9, 3.6) } },
+            -- the light never quite leaves: a faint column still falls through the halo
+            { tex = "shaft", on = "bloom", color = IVORY, w = 1.0, h = 1.5, y = 0.62, alpha = 0.3, loops = { Rise(0.24, 0.40, 3.1, 4.0) } },
+            -- two sets of shafts swaying on different clocks: the light shimmers without spinning
+            { tex = "rays", on = "bloom", color = IVORY, w = 2, h = 2, y = -0.24, alpha = 0.3, turn = "TOP", tilt = "TOP",
+              intro = { { "scale", 0.7, 1, 0.9, "OUT", 1, 0.28 } },
+              loops = { Rise(0.26, 0.42, 3.2, 3.9), { bounce = true, { "spin", 7, 0, 5.3, "IN_OUT" } } } },
+            { tex = "rays", on = "bloom", mirror = true, color = PALE, w = 2, h = 2, y = -0.24, alpha = 0.2, turn = "TOP", tilt = "TOP",
+              loops = { Rise(0.10, 0.30, 2.6, 3.0), { bounce = true, { "spin", -8, 0, 4.1, "IN_OUT" } } } },
+            -- the halo floats over the slot above in a packed bag, so it gets a dark outline, a bright
+            -- core and its own frame on top of the neighbours
+            { tex = "nimbusshade", on = "bloom", blend = "BLEND", crown = true, plain = true, color = { 0.05, 0.02, 0 }, w = 1.02, h = 0.56, y = 0.70, alpha = 0.4,
+              intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } } },
+            { tex = "nimbus", on = "bloom", blend = "BLEND", crown = true, color = HALO, w = 1.02, h = 0.56, y = 0.70, alpha = 1,
+              intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } } },
+            { tex = "nimbus", on = "bloom", crown = true, color = HALO, w = 1.02, h = 0.56, y = 0.70, alpha = 0.8, -- its shine
+              intro = { { "scale", 0.55, 1, 0.95, "OUT", 1, 0.38 } },
+              loops = { Rise(0.6, 1, 2.4, 3.0) } },
+            Mote(-0.24, 0.85, 4.6, 0.9, IVORY),
+            Mote(0.26, 0.75, 3.7, 0.8, PALE),
+        },
+        arrival = {
+            { tex = "shaft", on = "bloom", color = IVORY, w = 1.7, h = 2.5, y = 0.70, alpha = 0, tilt = "TOP",
+              intro = { { "grow", 0.35, 1, 0.3, "IN", 1 }, { "alpha", 0, 0.95, 0.22, "IN", 1 }, { "alpha", 0.95, 0, 1.0, "OUT", 1, 0.42 } } },
+            { tex = "flash", on = "bloom", color = IVORY, w = 2.5, h = 2.5, alpha = 0,
+              intro = { { "scale", 0.45, 1, 0.8, "OUT", 1, 0.26 }, { "alpha", 0, 0.95, 0.1, "OUT", 1, 0.26 }, { "alpha", 0.95, 0, 0.9, "OUT", 1, 0.38 } } },
+            { tex = "ring", on = "bloom", color = PALE, w = 2.3, h = 2.3, alpha = 0,
+              intro = { { "scale", 0.4, 1, 1.0, "OUT", 1, 0.3 }, { "alpha", 0, 0.6, 0.12, "OUT", 1, 0.3 }, { "alpha", 0.6, 0, 0.8, "OUT", 1, 0.42 } } },
+            LandingMote(-0.30, 0.36), LandingMote(0.06, 0.46), LandingMote(0.32, 0.40),
+        },
     },
 }
 Glow.TIERS = TIERS
 
-local FLAT_TEX   = "Interface\\Buttons\\WHITE8X8"
-local RIM_TEX    = "Interface\\Buttons\\ButtonHilight-Square"
-local BLOOM_TEX  = "Interface\\Buttons\\UI-ActionButton-Border"
-local GLINT_TEX  = "Interface\\CastingBar\\UI-CastingBar-Spark"
-local STAR_TEX   = "Interface\\Cooldown\\star4"
-local BLOOM_SCALE = 1.45        -- border texture's glow sits inside a larger square
-local MAX_SPARKS = 6
-local GLINT_TIME = 0.7          -- seconds one sweep takes
-local GLINT_SLOPE = 0.9         -- texcoord stretch -> band width
-local BURST_TIME = 0.55
-local HUE_RATE = 0.15           -- rainbow revolutions per second
-local REBURST_GAP = 1           -- re-show within this many sec of hide = refresh, no burst
-local UPDATE_INTERVAL = 1 / 30  -- ~30fps cap
-local REF_ICON = 36             -- style.size is tuned for a 36px icon
-local MAX_REACH = 0.25          -- bloom never extends more than 25% of icon width past an edge
-local WIDE_RATIO = 1.3          -- button wider than this * height = "icon + name" button
+local CLASS_TINT = 0.9      -- "class" style: how far the gold light (glow, rim, halo) goes to the class colour
+local CLASS_TINT_CORE = 0.55 -- ... and the ivory light (shaft, rays), which stays brighter
+local VARY = 0.15           -- every loop runs up to this much faster or slower, so icons never march in step
+local FADE_IN = 0.3         -- reopened bags: a plain fade, no arrival
+local FADE_OUT = 0.15
+local REBURST_GAP = 1       -- shown again within this many seconds = a refresh, not a new item
+local STAGGER = 0.06        -- seconds between arrivals when many icons light up at once
+local MAX_ARRIVALS = 3      -- top-tier arrivals at the same time; the rest fade in quietly
+local ARRIVAL_TIME = 1.5
+local REF_ICON, REF_SIZE = 36, 6
+local WIDE_RATIO = 1.3      -- button wider than this * height = "icon + name" button
 
----------------------------------------------------------------------------
--- Colour helpers
----------------------------------------------------------------------------
-local function HSVtoRGB(h, s, v)
-    h = (h % 1) * 6
-    local i = floor(h)
-    local f = h - i
-    local p, q, t = v * (1 - s), v * (1 - s * f), v * (1 - s * (1 - f))
-    if i == 0 then return v, t, p
-    elseif i == 1 then return q, v, p
-    elseif i == 2 then return p, v, t
-    elseif i == 3 then return p, q, v
-    elseif i == 4 then return t, p, v
-    else return v, p, q end
+local PATH = "Interface\\AddOns\\" .. addonName .. "\\media\\glow\\"
+local KINDS = { alpha = "Alpha", spin = "Rotation", scale = "Scale", grow = "Scale", move = "Translation" }
+
+-- Call a method only if this client has it
+local function Try(obj, method, ...)
+    if obj[method] then return obj[method](obj, ...) end
 end
 
-local classR, classG, classB
+-- Blizzard's warlock colour is a pale blue-lavender; as light it needs real purple
+local GLOW_CLASS_COLORS = { WARLOCK = { r = 0.60, g = 0.20, b = 1.00 } }
+
+local classColor
 local function ClassColor()
-    if not classR then
+    if not classColor then
         local _, class = UnitClass("player")
-        local c
-        if class then
-            c = (CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class])
-                or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
-            if not c and C_ClassColor and C_ClassColor.GetClassColor then
-                c = C_ClassColor.GetClassColor(class)
-            end
-        end
-        if not c then return 1, 0.5, 1 end      -- not known yet; don't cache
-        classR, classG, classB = c.r, c.g, c.b
+        local c = class and ((CUSTOM_CLASS_COLORS and CUSTOM_CLASS_COLORS[class]) or GLOW_CLASS_COLORS[class] or (RAID_CLASS_COLORS and RAID_CLASS_COLORS[class])
+            or (C_ClassColor and C_ClassColor.GetClassColor and C_ClassColor.GetClassColor(class)))
+        if not c then return IVORY end -- not known yet; don't cache
+        classColor = { c.r, c.g, c.b }
     end
-    return classR, classG, classB
+    return classColor
 end
+
+local function LayerColor(cfg, c, plain)
+    if plain or not (cfg.top and style.topStyle == "class") then return c[1], c[2], c[3] end
+    local k, t = ClassColor(), c == IVORY and CLASS_TINT_CORE or CLASS_TINT
+    return c[1] + (k[1] - c[1]) * t, c[2] + (k[2] - c[2]) * t, c[3] + (k[3] - c[3]) * t
+end
+
+local glows, active = {}, {} -- [button] = frame; [frame] = true while it should glow
 
 ---------------------------------------------------------------------------
--- State
+-- Finding and covering the icon
 ---------------------------------------------------------------------------
-local glows  = {}   -- [button] = glowFrame
-local active = {}   -- [glowFrame] = true
-local numActive = 0
-local clock = 0     -- animation clock (advances at style.speed)
-
-local function TopColor(t)
-    if style.topStyle == "rainbow" then return HSVtoRGB(t * HUE_RATE, 0.85, 1) end
-    return ClassColor()
-end
-
-local function TierColor(cfg, t)
-    if cfg.top then return TopColor(t) end
-    local c = cfg.color
-    return c[1], c[2], c[3]
-end
-
--- Rotate a texture's image about its centre via texcoords (works everywhere)
-local function RotateTex(tex, a)
-    local c, s = cos(a) * 0.5, sin(a) * 0.5
-    -- corners UL, LL, UR, LR in (-.5..+.5) space, rotated
-    tex:SetTexCoord(0.5 - c + s, 0.5 - s - c,
-                    0.5 - c - s, 0.5 - s + c,
-                    0.5 + c + s, 0.5 + s - c,
-                    0.5 + c - s, 0.5 + s + c)
-end
-
--- Diagonal glint band at u+v == pos (u,v in 0..1 across the icon). The spark
--- texture's vertical line is mapped onto the diagonal through texcoords, so it
--- is naturally clipped to the icon square.
-local function GlintCoords(tex, pos)
-    local k = GLINT_SLOPE                   -- u = 0.5 + (x + y - pos) * k (no per-frame closure)
-    local base = 0.5 - pos * k
-    tex:SetTexCoord(base, 0.5,              -- UL
-                    base + k, 0.0,          -- LL
-                    base + k, 1.0,          -- UR
-                    base + 2 * k, 0.5)      -- LR
-end
-
----------------------------------------------------------------------------
--- Layout
----------------------------------------------------------------------------
--- Find the item icon texture inside a button (quest reward buttons are wide:
--- icon on the left + name frame to the right; we only want the icon).
+-- Quest reward buttons are wide (icon left, name right); we only want the icon.
 local ICON_KEYS = { "icon", "Icon", "IconTexture", "iconTexture" }
 local function IsRegion(r)
     return type(r) == "table" and type(r.GetWidth) == "function" and type(r.GetObjectType) == "function"
 end
 
 local function GetIconRegion(button)
-    for i = 1, #ICON_KEYS do
-        local r = button[ICON_KEYS[i]]
-        if IsRegion(r) then return r end
+    for _, key in ipairs(ICON_KEYS) do
+        if IsRegion(button[key]) then return button[key] end
     end
     local name = button.GetName and button:GetName()
     if name then
-        local r = _G[name .. "IconTexture"]
-        if IsRegion(r) then return r end
-        r = _G[name .. "Icon"]
-        if IsRegion(r) then return r end
+        for _, suffix in ipairs({ "IconTexture", "Icon" }) do
+            if IsRegion(_G[name .. suffix]) then return _G[name .. suffix] end
+        end
     end
 end
 Glow.GetIconRegion = GetIconRegion
 
--- Anchor the glow over the icon (explicit region > found icon > button,
--- squared to the left side if the button is a wide "icon + name" button).
 local function Anchor(f, button, region)
     region = IsRegion(region) and region or GetIconRegion(button)
     f:ClearAllPoints()
@@ -211,236 +218,252 @@ local function Anchor(f, button, region)
             f:SetAllPoints(button)
         end
     end
-    -- stay above the icon (and above the region's frame, if it is a frame)
     local lvl = button:GetFrameLevel() or 0
-    if region and region.GetFrameLevel then
-        lvl = math.max(lvl, region:GetFrameLevel() or 0)
-    end
+    if region and region.GetFrameLevel then lvl = max(lvl, region:GetFrameLevel() or 0) end
     f:SetFrameLevel(lvl + 10)
 end
 
-local function Layout(f)
-    local w, h = f:GetWidth(), f:GetHeight()
-    if not w or w <= 0 then
-        -- icon not laid out yet: size the bloom from a fallback so it is visible now;
-        -- OnSizeChanged / the driver re-measures once the icon has a real size
-        f.measured = false
-        w, h = f.w or REF_ICON, f.h or REF_ICON
-    else
-        f.measured = true
-        f.w, f.h = w, (h and h > 0) and h or w
-    end
-    -- visible glow = icon + reach on each side (reach scales with icon, capped)
-    local reach = style.size * w / REF_ICON
-    local visible = (w + 2 * reach) * f.cfg.bloomScale
-    local maxV = w * (1 + 2 * MAX_REACH)
-    if visible > maxV then visible = maxV elseif visible < w then visible = w end
-    local b = visible * BLOOM_SCALE
-    f.bloom:SetSize(b, b)
-end
-
-local function ApplyToggles(f)
-    f.fill:SetShown(style.fill)
-    f.rim:SetShown(style.fill)
-    f.bloom:SetShown(style.bloom)
-    if not style.sparkles then
-        for i = 1, #f.sparks do f.sparks[i].tex:Hide() end
-    end
-end
-
-local function SeedSparks(f, t)
-    local gap = f.cfg.sparkleGap
-    for i = 1, #f.sparks do
-        f.sparks[i].t0 = t + random() * (gap > 0 and gap or 1)
-        f.sparks[i].dur = 0
-        f.sparks[i].tex:Hide()
-    end
-end
-
 ---------------------------------------------------------------------------
--- Paint one glow at animation time t
+-- Building layers (once per icon and tier, the first time they are needed)
 ---------------------------------------------------------------------------
-local function Paint(f, t)
-    local cfg = f.cfg
-    local A = style.intensity
-    local r, g, b = TierColor(cfg, t)
-    local w = f.w or REF_ICON
-    local h = f.h or w
+local function Smooth(tex) -- let it glide between pixels instead of snapping to them
+    Try(tex, "SetSnapToPixelGrid", false)
+    Try(tex, "SetTexelSnappingBias", 0)
+end
 
-    local breath = 1 - cfg.breathDepth * (0.5 - 0.5 * sin(t * cfg.breathRate * 2 * pi))
+local function NewGroup(tex, def, loop)
+    local group = tex:CreateAnimationGroup()
+    if loop then group:SetLooping(def.bounce and "BOUNCE" or "REPEAT") end
+    group.anims, group.length = {}, 0
+    local ends = {}
+    for i, a in ipairs(def) do
+        local anim = group:CreateAnimation(KINDS[a[1]])
+        local order, delay = a[6] or 1, a[7] or 0
+        anim:SetOrder(order)
+        anim:SetDuration(a[4])
+        if delay > 0 then anim:SetStartDelay(delay) end
+        if a[5] then Try(anim, "SetSmoothing", a[5]) end
+        ends[order] = max(ends[order] or 0, delay + a[4])
+        group.anims[i] = anim
+    end
+    for _, t in pairs(ends) do group.length = group.length + t end
+    group.def, group.vary = def, loop and 1 + (random() * 2 - 1) * VARY or 1
+    return group
+end
 
-    -- glint sweep
-    local boost = 0
-    if cfg.glint > 0 then
-        local gt = (t + f.seed * cfg.glintPeriod) % cfg.glintPeriod
-        if gt < GLINT_TIME then
-            local p = gt / GLINT_TIME
-            boost = sin(p * pi)
-            GlintCoords(f.glint, -0.25 + 2.5 * p)
-            f.glint:SetVertexColor(0.6 + 0.4 * r, 0.6 + 0.4 * g, 0.6 + 0.4 * b, A * cfg.glint)
-            f.glint:Show()
-        else
-            f.glint:Hide()
+local function NewLayer(parent, def, sub)
+    local tex = parent:CreateTexture(nil, "OVERLAY", nil, sub)
+    tex:SetTexture(PATH .. def.tex .. ".tga", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", "TRILINEAR")
+    tex:SetBlendMode(def.blend or "ADD")
+    tex:SetTexCoord(def.mirror and 1 or 0, def.mirror and 0 or 1, def.flip and 1 or 0, def.flip and 0 or 1)
+    Smooth(tex)
+    local layer = { tex = tex, def = def, x = def.x or 0, loops = {} }
+    if def.mask and parent.CreateMaskTexture and tex.AddMaskTexture then
+        layer.mask = parent:CreateMaskTexture()
+        layer.mask:SetTexture(PATH .. def.mask .. ".tga", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE", "TRILINEAR")
+        layer.mask:SetPoint("CENTER", parent, "CENTER")
+        Smooth(layer.mask)
+        tex:AddMaskTexture(layer.mask)
+    elseif def.mask then
+        layer.unusable = true -- unclipped it would spill over the neighbours
+    end
+    for i, g in ipairs(def.loops or {}) do layer.loops[i] = NewGroup(tex, g, true) end
+    if def.intro then
+        layer.intro = NewGroup(tex, def.intro)
+        if def.lead then
+            layer.intro:SetScript("OnFinished", function()
+                for _, g in ipairs(layer.loops) do g:Play() end
+            end)
         end
-    else
-        f.glint:Hide()
     end
+    if def.drift and layer.loops[1] then
+        layer.loops[1]:SetScript("OnLoop", function() -- invisible at this moment
+            layer.x = (random() - 0.5) * 0.72
+            layer.Place()
+        end)
+    end
+    return layer
+end
 
-    if style.fill then
-        local lift = 1 + 0.5 * boost
-        f.fill:SetVertexColor(r, g, b, A * cfg.fill * breath * lift)
-        f.rim:SetVertexColor(r, g, b, A * cfg.rim * breath * lift)
-    end
-    if style.bloom then
-        f.bloom:SetVertexColor(r, g, b, A * cfg.bloom * breath)
-    end
-
-    -- twinkle sparkles
-    local n = style.sparkles and cfg.sparkles or 0
-    for i = 1, MAX_SPARKS do
-        local s = f.sparks[i]
-        if not s then break end
-        local tex = s.tex
-        if i > n then
-            tex:Hide()
-        elseif t < s.t0 then
-            tex:Hide()
-        else
-            local life = s.dur > 0 and (t - s.t0) / s.dur or 1
-            if life >= 1 then   -- respawn later at a new random spot
-                s.t0 = t + random() * cfg.sparkleGap
-                s.dur = 0.45 + random() * 0.45
-                local m = (w < h and w or h)
-                s.max = m * (0.25 + random() * 0.2)
-                s.rot = random() * pi
-                local half = (s.max + 1) / 2   -- keep the whole star inside the icon
-                tex:ClearAllPoints()
-                tex:SetPoint("CENTER", f, "TOPLEFT", half + random() * (w - 2 * half), -(half + random() * (h - 2 * half)))
-                tex:Hide()
-            else
-                local k = sin(life * pi)
-                local sz = s.max * k + 1
-                tex:SetSize(sz, sz)
-                RotateTex(tex, s.rot + life * 2)
-                tex:SetVertexColor(0.5 + 0.5 * r, 0.5 + 0.5 * g, 0.5 + 0.5 * b, A * k)
-                tex:Show()
+-- One tier's look on one icon: the idle layers, and the one-time arrival layers above them
+local function NewSet(f, cfg)
+    local set = { cfg = cfg, layers = {} }
+    for i, name in ipairs({ "idle", "arrive" }) do
+        local defs = name == "idle" and cfg.layers or cfg.arrival
+        if defs then
+            local box = CreateFrame("Frame", nil, f)
+            box:SetAllPoints(f)
+            box:EnableMouse(false)
+            box:SetFrameLevel(f:GetFrameLevel() + i)
+            set[name] = box
+            for n, def in ipairs(defs) do
+                if def.crown and not set.crown then
+                    set.crown = CreateFrame("Frame", nil, box) -- child of the idle box: fades with it
+                    set.crown:SetAllPoints(f)
+                    set.crown:EnableMouse(false)
+                    set.crown:SetFrameLevel(f:GetFrameLevel() + 5)
+                end
+                local layer = NewLayer(def.crown and set.crown or box, def, min(n - 9, 7)) -- sublevels run from -8 to 7
+                layer.arriving = i == 2
+                set.layers[#set.layers + 1] = layer
             end
         end
     end
+    local fade = set.idle:CreateAnimationGroup()
+    fade:SetScript("OnFinished", function()
+        set.idle:SetAlpha(1)
+        if set.arrive then set.arrive:Hide() end
+    end)
+    fade.anim = fade:CreateAnimation("Alpha")
+    fade.anim:SetFromAlpha(0)
+    fade.anim:SetToAlpha(1)
+    Try(fade.anim, "SetSmoothing", "IN_OUT")
+    Try(fade, "SetToFinalAlpha", true)
+    set.fade = fade
+    return set
+end
 
-    -- pop-in burst
-    if f.burstT then
-        local p = (t - f.burstT) / BURST_TIME
-        if p >= 1 or p < 0 or cfg.burst <= 0 then
-            f.burstT = nil
-            f.ring:Hide()
-            f.flash:Hide()
-        else
-            local fade = (1 - p) * (1 - p)
-            local rs = w * BLOOM_SCALE * (1 + 2 * MAX_REACH * p)   -- ring stays within bloom reach
-            f.ring:SetSize(rs, rs)
-            f.ring:SetVertexColor(r, g, b, A * cfg.burst * fade)
-            f.ring:Show()
-            local fs = w * (0.6 + 0.5 * p)
-            f.flash:SetSize(fs, fs)
-            RotateTex(f.flash, p * 1.5)
-            f.flash:SetVertexColor(0.7 + 0.3 * r, 0.7 + 0.3 * g, 0.7 + 0.3 * b, A * cfg.burst * fade)
-            f.flash:Show()
+---------------------------------------------------------------------------
+-- Applying size, colour and options to a tier's layers
+---------------------------------------------------------------------------
+local function Configure(f, set)
+    local w, h = f:GetWidth() or 0, f:GetHeight() or 0
+    if w <= 0 then w = REF_ICON end -- not laid out yet; OnSizeChanged measures again
+    if h <= 0 then h = w end
+    -- "Bloom size": a little wider, and gone completely at 0
+    local reach = style.size / REF_SIZE
+    local wider, stronger = 1 + 0.14 * (min(reach, 2.6) - 1), min(reach, 1)
+
+    for _, layer in ipairs(set.layers) do
+        local def, tex = layer.def, layer.tex
+        local grow, gain = def.grow and wider or 1, def.grow and stronger or 1
+        tex:SetSize(def.w * w * grow, def.h * h * grow)
+        layer.Place = function()
+            tex:ClearAllPoints()
+            tex:SetPoint("CENTER", f, "CENTER", layer.x * w, (def.y or 0) * h)
+        end
+        layer.Place()
+        if layer.mask then layer.mask:SetSize(RIM * w, RIM * h) end
+        tex:SetVertexColor(LayerColor(set.cfg, def.color, def.plain))
+        tex:SetAlpha(def.alpha * gain)
+        tex:SetShown(style[def.on] and not layer.unusable)
+
+        local function Tune(group)
+            Try(group, "SetAnimationSpeedMultiplier", style.speed * group.vary)
+            for i, a in ipairs(group.def) do
+                local anim, kind = group.anims[i], a[1]
+                if kind == "alpha" then
+                    anim:SetFromAlpha(a[2] * gain)
+                    anim:SetToAlpha(a[3] * gain)
+                elseif kind == "spin" then
+                    anim:SetDegrees(a[2])
+                    anim:SetOrigin(def.turn or "CENTER", 0, 0)
+                elseif kind == "move" then
+                    anim:SetOffset(a[2] * w, a[3] * h)
+                else
+                    Try(anim, "SetScaleFrom", kind == "grow" and 1 or a[2], a[2])
+                    Try(anim, "SetScaleTo", kind == "grow" and 1 or a[3], a[3])
+                    anim:SetOrigin(def.tilt or "CENTER", 0, 0)
+                end
+            end
+        end
+        for _, g in ipairs(layer.loops) do Tune(g) end
+        if layer.intro then Tune(layer.intro) end
+    end
+    Try(set.fade, "SetAnimationSpeedMultiplier", style.speed)
+end
+
+---------------------------------------------------------------------------
+-- Playing
+---------------------------------------------------------------------------
+local function StopSet(set)
+    set.fade:Stop()
+    for _, layer in ipairs(set.layers) do
+        if layer.intro then layer.intro:Stop() end
+        for _, g in ipairs(layer.loops) do g:Stop() end
+    end
+end
+
+local function PlaySet(set, arrive)
+    StopSet(set)
+    for _, layer in ipairs(set.layers) do
+        if arrive and layer.intro then layer.intro:Play() end
+        local lead = arrive and layer.def.lead
+        if not (lead and layer.intro) then
+            for _, g in ipairs(layer.loops) do
+                g:Play(false, lead and 0 or random() * g.length) -- start anywhere in the cycle
+            end
         end
     end
+    if set.arrive then set.arrive:SetShown(arrive) end
+    local delay, time = 0, FADE_IN
+    if arrive then delay, time = set.cfg.fade[1], set.cfg.fade[2] end
+    set.idle:SetAlpha(0)
+    set.fade.anim:SetStartDelay(delay)
+    set.fade.anim:SetDuration(time)
+    set.fade:Play()
 end
 
----------------------------------------------------------------------------
--- Shared driver (one OnUpdate; stops when nothing visible)
----------------------------------------------------------------------------
-local driver = CreateFrame("Frame")
-driver:Hide()
-local elapsedAcc = 0
-local StopDriver
+local nextStart, arrivals = 0, {} -- when the next arrival may start; end times of running top arrivals
 
-local function DriverOnUpdate(_, elapsed)
-    elapsedAcc = elapsedAcc + elapsed
-    if elapsedAcc < UPDATE_INTERVAL then return end
-    clock = clock + elapsedAcc * style.speed
-    elapsedAcc = 0
-    local any = false
-    for f in pairs(active) do
-        if f:IsVisible() then
-            if not f.measured then Layout(f) end
-            Paint(f, clock); any = true
+local function Start(f)
+    local set, arrive = f.set, f.fresh
+    f.fresh = false
+    f.ticket = (f.ticket or 0) + 1
+    if not arrive then return PlaySet(set, false) end
+
+    local now, ticket = GetTime(), f.ticket
+    local delay = max(0, nextStart - now)
+    if set.cfg.arrival then
+        for i = #arrivals, 1, -1 do
+            if arrivals[i] <= now then table.remove(arrivals, i) end
         end
+        if #arrivals >= MAX_ARRIVALS then return PlaySet(set, false) end
+        arrivals[#arrivals + 1] = now + delay + ARRIVAL_TIME / style.speed
     end
-    if not any then StopDriver() end   -- bags closed; OnShow restarts
+    nextStart = now + delay + STAGGER
+    if delay <= 0 or not (C_Timer and C_Timer.After) then return PlaySet(set, true) end
+    StopSet(set)
+    set.idle:SetAlpha(0)
+    if set.arrive then set.arrive:Hide() end
+    C_Timer.After(delay, function()
+        if f.ticket == ticket and active[f] and f:IsVisible() then PlaySet(set, true) end
+    end)
 end
 
-local function StartDriver()
-    if not driver:IsShown() then
-        elapsedAcc = 0
-        driver:SetScript("OnUpdate", DriverOnUpdate)
-        driver:Show()
+local function UseSet(f, tier)
+    if f.set then
+        StopSet(f.set)
+        f.set.idle:Hide()
+        if f.set.arrive then f.set.arrive:Hide() end
     end
-end
-
-function StopDriver()
-    driver:SetScript("OnUpdate", nil)
-    driver:Hide()
-end
-
----------------------------------------------------------------------------
--- Creation
----------------------------------------------------------------------------
-local function NewTex(f, path, sub, wrap)
-    local tex = f:CreateTexture(nil, "OVERLAY", nil, sub)
-    if wrap then
-        tex:SetTexture(path, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-    else
-        tex:SetTexture(path)
-    end
-    tex:SetBlendMode("ADD")
-    return tex
+    f.sets[tier] = f.sets[tier] or NewSet(f, TIERS[tier])
+    f.set = f.sets[tier]
+    f.set.idle:Show()
+    Configure(f, f.set)
 end
 
 local function Create(button)
     local f = CreateFrame("Frame", nil, button)
     f:EnableMouse(false)
     f:Hide()
-    f.cfg = TIERS.rainbow
-    f.seed = random()
+    f.sets = {}
 
-    f.bloom = NewTex(f, BLOOM_TEX, 1)
-    f.bloom:SetPoint("CENTER")
+    f.out = f:CreateAnimationGroup()
+    f.out.anim = f.out:CreateAnimation("Alpha")
+    f.out.anim:SetToAlpha(0)
+    f.out.anim:SetDuration(FADE_OUT)
+    Try(f.out.anim, "SetSmoothing", "OUT")
+    Try(f.out, "SetToFinalAlpha", true)
+    f.out:SetScript("OnFinished", function() f:Hide() end)
 
-    f.fill = NewTex(f, FLAT_TEX, 2)
-    f.fill:SetAllPoints(f)
-
-    f.rim = NewTex(f, RIM_TEX, 3)
-    f.rim:SetAllPoints(f)
-
-    f.glint = NewTex(f, GLINT_TEX, 4, true)
-    f.glint:SetAllPoints(f)
-    f.glint:Hide()
-
-    f.sparks = {}
-    for i = 1, MAX_SPARKS do
-        local tex = NewTex(f, STAR_TEX, 5, true)
-        tex:SetPoint("CENTER")
-        tex:Hide()
-        f.sparks[i] = { tex = tex, t0 = 0, dur = 0, max = 0, rot = 0 }
-    end
-
-    f.ring = NewTex(f, BLOOM_TEX, 6)
-    f.ring:SetPoint("CENTER")
-    f.ring:Hide()
-    f.flash = NewTex(f, STAR_TEX, 7, true)
-    f.flash:SetPoint("CENTER")
-    f.flash:Hide()
-
-    f:SetScript("OnSizeChanged", Layout)
-    f:SetScript("OnShow", function(self)   -- bag reopened: pop again
-        if active[self] then
-            if self.cfg.burst > 0 then self.burstT = clock end
-            StartDriver()
-        end
+    f:SetScript("OnSizeChanged", function() if f.set then Configure(f, f.set) end end)
+    f:SetScript("OnShow", function() if active[f] then Start(f) end end) -- also when a bag is reopened
+    f:SetScript("OnHide", function()
+        f.ticket = (f.ticket or 0) + 1
+        f.out:Stop()
+        if f.set then StopSet(f.set) end
+        if not active[f] then f:Hide() end -- bag closed during the fade-out
     end)
     glows[button] = f
     return f
@@ -451,56 +474,56 @@ end
 ---------------------------------------------------------------------------
 -- tier: "bronze" | "silver" | "gold" | "rainbow" (nil/unknown -> "rainbow")
 -- region (optional): exact icon texture/frame to cover; otherwise auto-detected
+-- Safe to call on every refresh: a glow that is already up is only re-anchored.
 function Glow.Show(button, tier, region)
     if not button then return end
     local f = glows[button] or Create(button)
     tier = TIERS[tier] and tier or "rainbow"
-    local cfg = TIERS[tier]
-    local fresh = not active[f] and not (f.prevTier == tier and f.hiddenAt
-        and GetTime() - f.hiddenAt < REBURST_GAP)
     local changed = f.tier ~= tier
-    f.tier, f.cfg = tier, cfg
-    Anchor(f, button, region)   -- re-resolve every Show: buttons get recycled
-    Layout(f)
-    ApplyToggles(f)
-    if fresh or changed then
-        SeedSparks(f, clock)
-        if cfg.burst > 0 then f.burstT = clock end
+    local refresh = active[f] or (f.hiddenAt and GetTime() - f.hiddenAt < REBURST_GAP)
+    f.tier = tier
+    f.out:Stop() -- interrupts a fade-out
+    f:SetAlpha(style.intensity)
+    Anchor(f, button, region) -- every time: buttons get recycled
+    if changed then UseSet(f, tier) end
+    if changed or not refresh then f.fresh = true end
+    active[f] = true
+    if not f:IsShown() then
+        f:Show() -- OnShow starts it, now or when the bag opens
+    elseif f.fresh and f:IsVisible() then
+        Start(f)
     end
-    -- Show before marking active so OnShow doesn't re-burst (burst decided above)
-    f:Show()
-    if not active[f] then
-        active[f] = true
-        numActive = numActive + 1
+end
+
+local function Dismiss(f)
+    if active[f] then f.hiddenAt = GetTime() end
+    active[f] = nil
+    if f:IsVisible() then
+        f.out.anim:SetFromAlpha(style.intensity)
+        f.out:Play()
+    else
+        f:Hide()
     end
-    Paint(f, clock)
-    StartDriver()
 end
 
 function Glow.Hide(button)
     local f = button and glows[button]
-    if not f then return end
-    f:Hide()
-    if active[f] then
-        active[f] = nil
-        f.prevTier, f.hiddenAt = f.tier, GetTime()
-        numActive = numActive - 1
-        if numActive <= 0 then
-            numActive = 0
-            StopDriver()
-        end
-    end
+    if f and active[f] then Dismiss(f) end
 end
 
 function Glow.HideAll()
-    local now = GetTime()
     for _, f in pairs(glows) do
-        if active[f] then f.prevTier, f.hiddenAt = f.tier, now end
-        f:Hide()
+        if active[f] then Dismiss(f) end
     end
-    wipe(active)
-    numActive = 0
-    StopDriver()
+end
+
+-- Play the arrival again (options preview)
+function Glow.Replay(button)
+    local f = button and glows[button]
+    if f and active[f] and f:IsVisible() then
+        f.fresh = true
+        Start(f)
+    end
 end
 
 function Glow.GetTier(button)
@@ -508,22 +531,26 @@ function Glow.GetTier(button)
     return f and active[f] and f.tier or nil
 end
 
-local function Clamp(v, lo, hi) return v < lo and lo or (v > hi and hi or v) end
+local function Clamp(v, lo, hi) return max(lo, min(hi, v)) end
 
 -- opts: any of topStyle, intensity, speed, fill, bloom, sparkles, size
 function Glow.SetStyle(opts)
     if type(opts) ~= "table" then return end
+    local before = { style.fill, style.bloom, style.sparkles }
     for k, v in pairs(opts) do
         if style[k] ~= nil and type(v) == type(style[k]) then style[k] = v end
     end
-    if style.topStyle ~= "rainbow" then style.topStyle = "class" end
+    if style.topStyle ~= "class" then style.topStyle = "divine" end
     style.intensity = Clamp(style.intensity, 0, 1)
     style.speed     = Clamp(style.speed, 0.25, 3)
     style.size      = Clamp(style.size, 0, 16)
+    local toggled = before[1] ~= style.fill or before[2] ~= style.bloom or before[3] ~= style.sparkles
     for _, f in pairs(glows) do
-        Layout(f)
-        ApplyToggles(f)
-        if active[f] then Paint(f, clock) end
+        for _, set in pairs(f.sets) do Configure(f, set) end
+        if active[f] then
+            f:SetAlpha(style.intensity)
+            if toggled and f:IsVisible() then Start(f) end -- layers that were off need their loops
+        end
     end
 end
 
@@ -533,9 +560,9 @@ function Glow.GetStyle()
     return copy
 end
 
--- r, g, b of the current top-tier style (class colour or current rainbow hue)
-function Glow.GetTopColor()
-    return TopColor(clock)
-end
+Glow.ClassColor = ClassColor -- { r, g, b }, shared with the tooltip line
 
-Glow.HSVtoRGB = HSVtoRGB
+-- r, g, b of the top tier in the current style
+function Glow.GetTopColor()
+    return LayerColor(TIERS.rainbow, IVORY)
+end

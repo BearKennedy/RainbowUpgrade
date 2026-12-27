@@ -1,12 +1,13 @@
 local addonName, ns = ...
 
 ns.defaults = {
-    enabled = true, bags = true, quests = true, auction = true, merchant = true, loot = true, tooltip = true,
-    glow = { topStyle = "class", intensity = 0.9, speed = 1, fill = true, bloom = true, sparkles = true, size = 6 },
+    enabled = true, bags = true, quests = true, auction = true, merchant = true, loot = true, tooltip = true, sound = true,
+    sounds = {}, -- [tier] = sound kit ID, see ns.SOUNDS in Loot.lua
+    glow = { topStyle = "divine", intensity = 0.9, speed = 1, fill = true, bloom = true, sparkles = true, size = 6 },
 }
 ns.testMode = false
 
-local AREAS = { bags = true, quests = true, auction = true, merchant = true, loot = true, tooltip = true }
+local AREAS = { bags = true, quests = true, auction = true, merchant = true, loot = true, tooltip = true, sound = true }
 
 -- Cycled by /rgu test so every tier look can be previewed
 ns.TEST_TIERS = { "bronze", "silver", "gold", "rainbow" }
@@ -115,19 +116,30 @@ local function InvalidateScores()
     if ns.ClearScoreCache then ns.ClearScoreCache() end
 end
 
+local function ScoresChanged() InvalidateScores(); ns.RequestRefresh() end
+
 local handlers = {
     ADDON_LOADED = function(name)
         if name ~= addonName then return end
         RainbowUpgradeDB = ns.MergeDefaults(RainbowUpgradeDB or {}, ns.defaults)
+        if not RainbowUpgradeDB.divineAdded then -- once: move everyone to the new top tier look
+            RainbowUpgradeDB.divineAdded = true
+            RainbowUpgradeDB.glow.topStyle = "divine"
+        end
         ns.debug = RainbowUpgradeDB.debug and true or false
         ns.ApplyGlowStyle()
     end,
-    PLAYER_LOGIN = function() InvalidateScores(); ns.RequestRefresh() end,
-    PLAYER_EQUIPMENT_CHANGED = function() InvalidateScores(); ns.RequestRefresh() end,
-    PLAYER_LEVEL_UP = function() InvalidateScores(); ns.RequestRefresh() end,
+    PLAYER_LOGIN = ScoresChanged,
+    PLAYER_EQUIPMENT_CHANGED = ScoresChanged,
+    PLAYER_LEVEL_UP = ScoresChanged,
     PLAYER_SPECIALIZATION_CHANGED = function(unit)
-        if unit == nil or unit == "player" then InvalidateScores(); ns.RequestRefresh() end
+        if unit == nil or unit == "player" then ScoresChanged() end
     end,
+    -- Forever: talents decide the spec; the group role decides cat vs bear
+    TRAIT_CONFIG_LIST_UPDATED = ScoresChanged, -- talents finished loading after login
+    TRAIT_CONFIG_UPDATED = ScoresChanged,
+    ACTIVE_COMBAT_CONFIG_CHANGED = ScoresChanged,
+    PLAYER_ROLES_ASSIGNED = ScoresChanged,
     BAG_UPDATE_DELAYED = function() ns.RequestRefresh() end,
     -- Only on success: failed/nonexistent lookups would re-request every refresh and loop
     GET_ITEM_INFO_RECEIVED = function(_, success) if success then ns.RequestRefresh() end end,
@@ -149,8 +161,8 @@ end
 local function Status()
     local db = RainbowUpgradeDB
     local function s(v) return v and "|cff00ff00on|r" or "|cffff0000off|r" end
-    ns.Print(("addon %s, bags %s, quests %s, auction %s, merchant %s, loot %s, tooltip %s%s"):format(
-        s(db.enabled), s(db.bags), s(db.quests), s(db.auction), s(db.merchant), s(db.loot), s(db.tooltip),
+    ns.Print(("addon %s, bags %s, quests %s, auction %s, merchant %s, loot %s, tooltip %s, sound %s%s"):format(
+        s(db.enabled), s(db.bags), s(db.quests), s(db.auction), s(db.merchant), s(db.loot), s(db.tooltip), s(db.sound),
         ns.testMode and " (test mode)" or ""))
 end
 
@@ -193,6 +205,7 @@ SlashCmdList.RAINBOWUPGRADE = function(msg)
         ns.Print(("bags area %s, glow API %s"):format(ns.IsEnabled("bags") and "enabled" or "DISABLED",
             ns.Glow and ns.Glow.Show and "ok" or "MISSING"))
         if ns.BaganatorStatus then ns.Print(ns.BaganatorStatus()) end
+        if ns.DialogueUIStatus then ns.Print(ns.DialogueUIStatus()) end
         return
     elseif cmd == "debug" then
         db.debug = not db.debug
@@ -207,7 +220,7 @@ SlashCmdList.RAINBOWUPGRADE = function(msg)
     else
         ns.Print("/rgu [toggle | on | off | on <area> | off <area> | <area> | test | diag | status | config | debug]")
         ns.Print("/rgu config (or options): open the glow settings panel")
-        ns.Print("areas: bags, quests, auction, merchant, loot, tooltip")
+        ns.Print("areas: bags, quests, auction, merchant, loot, tooltip, sound")
         return
     end
     Apply()
@@ -217,10 +230,11 @@ end
 -- Minimap AddOn compartment (wired up by the TOC's AddonCompartment* fields) --
 
 function RainbowUpgrade_OnCompartmentClick(_, button)
-    if button == "MiddleButton" or (button == "LeftButton" and IsShiftKeyDown()) then
-        SlashCmdList.RAINBOWUPGRADE("config")
-    else
-        SlashCmdList.RAINBOWUPGRADE(button == "RightButton" and "test" or "toggle")
+    if button == "RightButton" then -- silent: the glows themselves show it's on
+        ns.testMode = not ns.testMode
+        Apply()
+    elseif ns.OpenOptions then
+        ns.OpenOptions()
     end
 end
 
@@ -236,11 +250,8 @@ function RainbowUpgrade_OnCompartmentEnter(_, menuButton)
     tt:AddDoubleLine("RainbowUpgrade", "v" .. version, 1, 0.82, 0, 1, 1, 1)
     tt:AddDoubleLine(" ", db and db.enabled and "|cff00ff00Enabled|r" or "|cffff0000Disabled|r")
     tt:AddLine(" ")
-    Row("Left Click", "Toggle On/Off")
-    Row("Right Click", "Toggle Test Mode")
-    tt:AddLine(" ")
-    Row("Shift + Left Click", "RainbowUpgrade Options")
-    Row("Middle Click", "RainbowUpgrade Options")
+    Row("Left Click", "Options")
+    Row("Right Click", "Test Mode")
     tt:Show()
 end
 

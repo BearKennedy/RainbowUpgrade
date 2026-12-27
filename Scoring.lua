@@ -10,6 +10,7 @@ local GetDetailedItemLevelInfo = C_Item.GetDetailedItemLevelInfo or GetDetailedI
 local TOC = select(4, GetBuildInfo()) or 0
 local RANGED_IN_MAINHAND = TOC >= 50000 -- MoP+ moved ranged weapons to slot 16
 local EARLY_ARMOR = TOC < 50000         -- pre-MoP: mail/plate learned at 40
+local FOREVER = TOC >= 16000 and TOC < 20000 -- WoW: Forever, uses Weights.lua
 
 local SLOT_MH, SLOT_OH, SLOT_RANGED = 16, 17, 18
 
@@ -43,6 +44,10 @@ local TWO_HAND = { INVTYPE_2HWEAPON = true }
 if RANGED_IN_MAINHAND then
     TWO_HAND.INVTYPE_RANGED = true
     TWO_HAND.INVTYPE_RANGEDRIGHT = true
+end
+local function Is2H(link)
+    local equipLoc, _, _, classID, subclassID = select(9, GetItemInfo(link))
+    return TWO_HAND[equipLoc or ""] and not (classID == 2 and subclassID == 19) -- wands leave the off-hand free
 end
 
 -- Armor subclassIDs: 1 cloth, 2 leather, 3 mail, 4 plate
@@ -119,10 +124,49 @@ local function GetPrimaryAndRole()
     return primary, role
 end
 
+-- Forever has no spec API: the spec is the talent tree (a C_Traits group) with the most points.
+-- Returns 1-3, or nil if nothing is spent, trees tie or talents can't be read.
+local function ReadTalentTree()
+    local configID = C_ClassTalents.GetActiveConfigID()
+    local treeID = C_Traits.GetConfigInfo(configID).treeIDs[1]
+    local groups, points = {}, {}
+    for i, g in ipairs(C_Traits.GetGroupDisplayInfoByTreeID(treeID)) do
+        groups[i] = { id = g.groupID, order = g.orderIndex or i }
+        points[g.groupID] = 0
+    end
+    table.sort(groups, function(a, b) return a.order < b.order end)
+    for _, nodeID in ipairs(C_Traits.GetTreeNodes(treeID)) do
+        local node = C_Traits.GetNodeInfo(configID, nodeID)
+        if node and node.isVisible ~= false then
+            local rank = node.ranksPurchased or 0
+            if rank <= 0 then rank = node.activeRank or 0 end
+            for _, id in ipairs(node.groupIDs or {}) do
+                if points[id] then points[id] = points[id] + rank; break end
+            end
+        end
+    end
+    local best, most = nil, 0
+    for i, g in ipairs(groups) do
+        if points[g.id] > most then best, most = i, points[g.id]
+        elseif points[g.id] == most then best = nil end
+    end
+    return best
+end
+
+function ns.GetTalentTree()
+    local ok, tree = pcall(ReadTalentTree)
+    return ok and tree or nil
+end
+
 local weightsCache
 
 function ns.GetStatWeights()
     if weightsCache then return weightsCache end
+    if FOREVER then
+        local isTank = UnitGroupRolesAssigned and UnitGroupRolesAssigned("player") == "TANK"
+        weightsCache = ns.GetForeverWeights(PlayerClass(), ns.GetTalentTree(), UnitLevel("player"), isTank)
+        if weightsCache then return weightsCache end
+    end
     local primary, role = GetPrimaryAndRole()
     local caster = primary == 4
     local tank = role == "TANK"
@@ -162,20 +206,23 @@ function ns.GetStatWeights()
     return w
 end
 
--- Weighted stat sum + item level. nil if the item isn't cached yet.
-function ns.ScoreItem(link, ilvlOverride)
+-- Weighted stat sum, plus item level where the weights include it (not on Forever: it
+-- already pays for the stats, so adding it counts them twice). nil if the item isn't cached yet.
+-- slot: where the item would go; weapon DPS is worth less in the off-hand.
+function ns.ScoreItem(link, ilvlOverride, slot)
     if not link then return nil end
     local name, _, _, baseIlvl = GetItemInfo(link)
     if not name then return nil end
     local weights = ns.GetStatWeights()
-    local ilvl = ilvlOverride or (GetDetailedItemLevelInfo and GetDetailedItemLevelInfo(link)) or baseIlvl or 0
-    local score = ilvl * weights.ITEM_LEVEL
-    local stats = GetItemStats and GetItemStats(link)
-    if stats then
-        for key, value in pairs(stats) do
-            local wt = weights[key]
-            if wt then score = score + wt * value end
-        end
+    local score = 0
+    if weights.ITEM_LEVEL then
+        local ilvl = ilvlOverride or (GetDetailedItemLevelInfo and GetDetailedItemLevelInfo(link)) or baseIlvl or 0
+        score = ilvl * weights.ITEM_LEVEL
+    end
+    for key, value in pairs(GetItemStats and GetItemStats(link) or {}) do
+        local wt = weights[key]
+        if weights.dps and key == "ITEM_MOD_DAMAGE_PER_SECOND_SHORT" then wt = weights.dps[slot] end
+        if wt then score = score + wt * value end
     end
     return score
 end
@@ -186,25 +233,32 @@ ns.TIER_THRESHOLDS = { silver = 10, gold = 30, rainbow = 60 }
 
 -- Returns "bronze" | "silver" | "gold" | "rainbow", or false if not an upgrade; 2nd return = % gain.
 function ns.GetUpgradeTier(newScore, equippedScore)
+    if newScore <= equippedScore then return false end
     if equippedScore <= 0 then return "rainbow" end -- nothing meaningful equipped
     local pct = (newScore - equippedScore) * 100 / equippedScore + 1e-9 -- epsilon: 10% must not land at 9.9999
     local t = ns.TIER_THRESHOLDS
-    if pct <= 0 then return false end
     if pct >= t.rainbow then return "rainbow", pct end
     if pct >= t.gold then return "gold", pct end
     if pct >= t.silver then return "silver", pct end
     return "bronze", pct
 end
 
+-- Is a gain of pct % worth a glow? pct is nil when the slot is empty or holds nothing of value.
+function ns.IsWorthShowing(pct)
+    -- Every upgrade glows, however small. To hide tiny gains: return pct == nil or pct >= 2
+    return true
+end
+
 -- Item carries a primary stat but not ours (e.g. INT weapon for a rogue)
 local function HasWrongPrimary(link)
     local stats = GetItemStats and GetItemStats(link)
     if not stats then return false end
-    local primary = GetPrimaryAndRole()
+    local weights = FOREVER and ns.GetStatWeights() -- Forever specs can use several primaries
+    local primary = not weights and GetPrimaryAndRole()
     local ours, other = false, false
     for id, key in pairs(PRIMARY_KEYS) do
         if stats[key] then
-            if id == primary then ours = true else other = true end
+            if id == primary or (weights and weights[key]) then ours = true else other = true end
         end
     end
     return other and not ours
@@ -226,51 +280,64 @@ local function CanUse(equipLoc, reqLevel, classID, subclassID)
                 if best == 4 then best = 3
                 elseif best == 3 and class ~= "EVOKER" then best = 2 end
             end
+            -- Early clients: lighter armor is fine (often all a low level gets); its armor value is scored.
+            -- Later ones reward wearing only the class's own type.
+            if EARLY_ARMOR then return subclassID <= best end
             return subclassID == best
         end
     end
     return true
 end
 
-local function EquipLocOf(link)
-    return link and select(9, GetItemInfo(link))
+local DUAL_WIELD_LEVEL = { ROGUE = 10, WARRIOR = 20, HUNTER = 20 }
+local function HasDualWield()
+    if CanDualWield then return CanDualWield() end
+    return UnitLevel("player") >= (DUAL_WIELD_LEVEL[PlayerClass()] or math.huge)
 end
 
--- Score the candidate must beat; false if a target slot is empty; nil if data missing.
-local function ScoreToBeat(equipLoc)
+local function ItemID(link) return link and link:match("item:(%d+)") end
+
+-- Compares what equipping the item adds with everything it takes off.
+-- Returns tier, pct like GetUpgradeTier; nil if item data is missing.
+local function Compare(link, equipLoc, ilvlOverride)
     local slots = EQUIPLOC_SLOTS[equipLoc]
     local mhLink = GetInventoryItemLink("player", SLOT_MH)
-    local mhIs2H = mhLink and TWO_HAND[EquipLocOf(mhLink) or ""]
+    if mhLink and not GetItemInfo(mhLink) then return nil end
+    local mhIs2H = mhLink and Is2H(mhLink)
 
-    if TWO_HAND[equipLoc] then
-        if not mhLink then return false end
-        local s = ns.ScoreItem(mhLink); if not s then return nil end
+    if slots[1] == SLOT_OH then
+        -- Would take off the two-hander and leave the main hand empty: never an upgrade by itself
+        if mhIs2H then return false end
+        if equipLoc == "INVTYPE_WEAPONOFFHAND" and not HasDualWield() then return false end
+    elseif Is2H(link) then
         local ohLink = not mhIs2H and GetInventoryItemLink("player", SLOT_OH)
-        if ohLink then
-            local o = ns.ScoreItem(ohLink); if not o then return nil end
-            s = s + o
-        end
-        return s
-    end
-
-    if equipLoc == "INVTYPE_WEAPON" and not (CanDualWield and CanDualWield()) then
+        if not mhLink and not ohLink then return "rainbow" end
+        local mh = mhLink and ns.ScoreItem(mhLink, nil, SLOT_MH) or 0
+        local oh = ohLink and ns.ScoreItem(ohLink, nil, SLOT_OH) or 0
+        if ohLink and not GetItemInfo(ohLink) then return nil end
+        return ns.GetUpgradeTier(ns.ScoreItem(link, ilvlOverride, SLOT_MH), mh + oh)
+    elseif equipLoc == "INVTYPE_WEAPON" and (mhIs2H or not HasDualWield()) then
         slots = { SLOT_MH }
     end
 
-    -- Anything that would occupy the off-hand while a 2H is equipped: compare to the 2H
-    if mhIs2H and slots[#slots] == SLOT_OH then
-        return ns.ScoreItem(mhLink)
-    end
-
-    local weakest
+    -- Rings, trinkets, dual wield: use the slot where the item gains the most
+    local bestGain, bestNew, bestOld
+    local isJewelry = equipLoc == "INVTYPE_FINGER" or equipLoc == "INVTYPE_TRINKET"
+    local empty = false
     for _, slot in ipairs(slots) do
-        local link = GetInventoryItemLink("player", slot)
-        if not link then return false end
-        local s = ns.ScoreItem(link)
-        if not s then return nil end
-        if not weakest or s < weakest then weakest = s end
+        local equipped = GetInventoryItemLink("player", slot)
+        if not equipped then
+            empty = true
+        elseif isJewelry and ItemID(equipped) == ItemID(link) then
+            return false -- already wearing it
+        else
+            local new, old = ns.ScoreItem(link, ilvlOverride, slot), ns.ScoreItem(equipped, nil, slot)
+            if not new or not old then return nil end
+            if not bestGain or new - old > bestGain then bestGain, bestNew, bestOld = new - old, new, old end
+        end
     end
-    return weakest
+    if empty then return "rainbow" end
+    return ns.GetUpgradeTier(bestNew, bestOld)
 end
 
 local cache, pctCache = {}, {}
@@ -299,15 +366,9 @@ function ns.GetUpgradeInfo(link, ilvlOverride)
     elseif not CanUse(equipLoc, reqLevel, classID, subclassID) or HasWrongPrimary(link) then
         result = false
     else
-        local beat = ScoreToBeat(equipLoc)
-        if beat == nil then return nil end
-        if beat == false then
-            result = "rainbow" -- empty slot
-        else
-            local score = ns.ScoreItem(link, ilvlOverride)
-            if not score then return nil end
-            result, pct = ns.GetUpgradeTier(score, beat)
-        end
+        result, pct = Compare(link, equipLoc, ilvlOverride)
+        if result == nil then return nil end
+        if result and not ns.IsWorthShowing(pct) then result, pct = false, nil end
     end
     cache[key], pctCache[key] = result, pct
     return result, pct

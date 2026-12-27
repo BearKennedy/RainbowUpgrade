@@ -1,4 +1,6 @@
-# RainbowUpgrade
+![Upgrade Aura: tiered upgrade glows](media/banner.png)
+
+# RainbowUpgrade (Upgrade Aura)
 
 A World of Warcraft add-on, built for **WoW: Forever** (and Classic/Retail clients), that makes gear upgrades glow so you never miss one.
 
@@ -6,10 +8,12 @@ Every piece of gear you can use is scored against what you're wearing. If it's b
 
 | Glow | Upgrade size | Look |
 |---|---|---|
-| 🟫 **Bronze** | 0 – 10% better | Slow copper pulse |
-| ⬜ **Silver** | 10 – 30% better | Silver fill with a periodic diagonal shine |
-| 🟨 **Gold** | 30 – 60% better | Strong gold bloom, shine, sparkles, pop-in burst |
-| ⭐ **Top** | 60%+ better, or fills an empty slot | Your **class colour** (or full **rainbow**), maximum bloom, sparkles and burst |
+| 🟫 **Bronze** | 0 – 10% better | An ember: copper rim with a low warmth from beneath |
+| ⬜ **Silver** | 10 – 30% better | Moonlight: a still, cool rim with one light gliding around it |
+| 🟨 **Gold** | 30 – 60% better | Warm amber that slowly swells, with a rare sweep of polished light |
+| ⭐ **Top** | 60%+ better, or fills an empty slot | A gift from above: a shaft of light lands on the item, then it rests under a halo in soft rays (**Divine**, or lit in your **class colour**) |
+
+![The four glows over time](media/glow_preview.png)
 
 ---
 
@@ -18,10 +22,11 @@ Every piece of gear you can use is scored against what you're wearing. If it's b
 | Place | What you see |
 |---|---|
 | **Bags** | Default Blizzard bags *and* [Baganator](https://www.curseforge.com/wow/addons/baganator) |
-| **Quest rewards** | Quest reward and choice items (quest giver and quest log) |
+| **Quest rewards** | Quest reward and choice items (quest giver and quest log), including DialogueUI |
 | **Vendors** | Merchant items on every page (not the buyback tab) |
 | **Loot window** | World drops, mobs, chests |
 | **Need/Greed rolls** | Dungeon and raid group loot |
+| **Drop sound** | A sound when an upgrade drops (loot window or Need/Greed roll); better tiers get a bigger sound |
 | **Auction House** | Browse results |
 | **Item tooltips** | A line like `RainbowUpgrade: Gold upgrade (+42%)` on any item tooltip: chat links, raid loot lists, other players' items |
 
@@ -54,10 +59,8 @@ RainbowUpgrade appears in the minimap AddOn menu (top right):
 
 | Click | Action |
 |---|---|
-| Left Click | Toggle on/off |
+| Left Click | Open options |
 | Right Click | Toggle test mode |
-| Shift + Left Click | Open options |
-| Middle Click | Open options |
 
 ### Slash commands
 
@@ -65,12 +68,12 @@ RainbowUpgrade appears in the minimap AddOn menu (top right):
 |---|---|
 | `/rgu` | Toggle the add-on on/off |
 | `/rgu on` / `/rgu off` | Turn the whole add-on on or off |
-| `/rgu <area>` | Toggle one area: `bags`, `quests`, `auction`, `merchant`, `loot`, `tooltip` |
+| `/rgu <area>` | Toggle one area: `bags`, `quests`, `auction`, `merchant`, `loot`, `tooltip`, `sound` |
 | `/rgu on <area>` / `/rgu off <area>` | Turn one area on or off |
 | `/rgu config` (or `/rgu options`) | Open the options panel |
-| `/rgu test` | Test mode: every bag/loot item cycles through all four glows |
+| `/rgu test` | Test mode: every bag/loot item (and DialogueUI quest reward) cycles through all four glows |
 | `/rgu status` | Show which areas are enabled |
-| `/rgu diag` | Diagnostics: bag frames found, items scanned, tier counts, Baganator status |
+| `/rgu diag` | Diagnostics: bag frames found, items scanned, tier counts, Baganator and DialogueUI status |
 | `/rgu debug` | Print hidden errors to chat (for bug reports) |
 
 ### Options panel
@@ -78,22 +81,29 @@ RainbowUpgrade appears in the minimap AddOn menu (top right):
 **Esc → Options → AddOns → RainbowUpgrade** (or `/rgu config`):
 
 - Enable/disable the add-on and each area
-- **Top tier style:** Class colour or Rainbow
+- **Top tier style:** Divine (holy light) or Class colour
 - **Intensity**, **animation speed** and **bloom size** sliders
 - Toggle **icon fill**, **outer bloom** and **sparkles**
-- **Live preview** of all four tiers
+- **Sound when an upgrade drops** on/off, with a choice of sounds and a **Test** button for each tier
+- **Live preview** of all four tiers (click one to replay it with its drop sound)
 - Reset to defaults
 
 ---
 
 ## How upgrades are decided
 
-1. **Is it gear you can use?** The item must be equippable, meet your level requirement, be an armor type and weapon type your class can use, and must not carry the wrong primary stat (e.g. Intellect for a Rogue).
-2. **Which slot?** The item is matched to its slot(s). Rings, trinkets and one-handers (when you can dual-wield) are compared against your **weaker** equipped item. Two-handers are compared against main hand + off hand.
-3. **Score:** `item level + weighted stats`. Weights are chosen from your class and spec: your primary stat counts most, then secondary stats, with extra weight on Stamina/defensive stats for tanks.
-4. **Tier:** `% better = (new − equipped) / equipped × 100`, mapped to bronze/silver/gold/top. An empty slot is always top tier.
+1. **Is it gear you can use?** The item must be equippable, meet your level requirement, be an armor type and weapon type your class can use (lighter armor counts too, except on Retail and MoP+), and must not carry only primary stats your spec has no use for (e.g. Intellect for a Rogue).
+2. **What would it replace?** The item must beat everything you'd have to take off:
+   - Two-handers must beat main hand + off hand together.
+   - A one-hander is compared with your two-hander on its own.
+   - Shields, held items and off-hand weapons are **never** an upgrade while you have a two-hander equipped.
+   - Rings, trinkets and dual-wielded weapons use the slot where you'd gain the most. A ring or trinket you're already wearing is skipped.
+3. **Score:** the sum of `stat x weight`. On WoW: Forever each class and talent tree has its own weights; your spec is the tree with the most points (a default is used until you've spent some). Item level is not counted. Weapon DPS is worth about 14 Attack Power per point while leveling, half that in the off-hand, and next to nothing for casters (except wands). Other clients use one generic weight set plus item level.
+4. **Tier:** `% better = (new - replaced) / replaced x 100`, mapped to bronze/silver/gold/top. Filling an empty slot is always top tier.
 
-Results are cached and refreshed when your gear, level or spec changes.
+Weights are derived from [pawn-forever](https://github.com/turlockmike/pawn-forever) and [wowsims/forever](https://github.com/wowsims/forever) (both MIT). They are fixed numbers, so they can't account for hit caps, set bonuses, procs or weapon speed.
+
+Results are cached and refreshed when your gear, level, talents or spec changes.
 
 ---
 
@@ -106,6 +116,12 @@ If [Baganator](https://www.curseforge.com/wow/addons/baganator) is installed, Ra
 
 `/rgu diag` shows whether the Baganator integration is active.
 
+## DialogueUI support
+
+If DialogueUI is installed, its quest rewards glow too. RainbowUpgrade also registers as its item evaluator, so DialogueUI's upgrade arrow and reward tooltip use the same scoring instead of item level. If Pawn is installed, Pawn keeps the arrow and tooltip; the glow still works.
+
+Turning the `quests` area off removes both the glow and the arrow.
+
 ---
 
 ## Customising
@@ -113,9 +129,12 @@ If [Baganator](https://www.curseforge.com/wow/addons/baganator) is installed, Ra
 | What | Where |
 |---|---|
 | Tier cut-offs (10 / 30 / 60%) | `ns.TIER_THRESHOLDS` in `Scoring.lua` |
-| Stat weights | `ns.GetStatWeights()` in `Scoring.lua` |
-| Per-tier colours and animation | `TIERS` table at the top of `Glow.lua` |
-| Intensity, speed, bloom, sparkles, class/rainbow | In-game options panel |
+| Stat weights (WoW: Forever) | `TREES` table in `Weights.lua` |
+| Stat weights (other clients) | `ns.GetStatWeights()` in `Scoring.lua` |
+| Smallest gain that glows | `ns.IsWorthShowing()` in `Scoring.lua` |
+| Drop sounds | In-game options panel, or add more to `ns.SOUNDS` in `Loot.lua` |
+| Per-tier colours and animation | `TIERS` table at the top of `Glow.lua`; textures come from `tools/make_glow_textures.py` |
+| Intensity, speed, bloom, sparkles, divine/class | In-game options panel |
 
 ---
 
@@ -124,16 +143,21 @@ If [Baganator](https://www.curseforge.com/wow/addons/baganator) is installed, Ra
 | File | Purpose |
 |---|---|
 | `RainbowUpgrade.toc` | Add-on metadata, supported interface versions, load order |
-| `Glow.lua` | The glow: fill, bloom, shine, sparkles and burst, driven by one shared animation loop |
+| `Glow.lua` | The glows: layered textures moved by the game's own animation system |
+| `media/glow/` | Glow textures |
+| `tools/` | Draws the textures and builds a preview: `python tools/build_glow_preview.py path/to/lua51.dll`, then open `tools/glow_preview.html` |
 | `Core.lua` | Saved settings, events, throttled refresh, slash commands, minimap menu |
-| `Scoring.lua` | Usability checks, slot matching, stat weights, scoring and tiers |
+| `Weights.lua` | WoW: Forever stat weights per class and talent tree |
+| `Scoring.lua` | Usability checks, spec detection, slot comparison, scoring and tiers |
 | `Bags.lua` | Blizzard bag scanner |
 | `Baganator.lua` | Baganator corner-widget and upgrade-plugin integration |
+| `DialogueUI.lua` | DialogueUI reward glow, upgrade arrow and tooltip |
 | `Quests.lua` | Quest reward buttons |
 | `Merchant.lua` | Vendor items |
-| `Loot.lua` | Loot window, Need/Greed roll frames, tooltip line |
+| `Loot.lua` | Loot window, Need/Greed roll frames, drop sounds, tooltip line |
 | `AuctionHouse.lua` | Auction House browse results |
 | `Options.lua` | In-game options panel with live preview |
+| `tests/` | Offline scoring, sound and glow tests: `python tests/run.py path/to/lua51.dll` |
 
 ---
 
